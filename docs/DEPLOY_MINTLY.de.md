@@ -34,6 +34,7 @@ git checkout main
 git pull origin main
 
 npm ci
+bash scripts/assert-repo-complete.sh   # bricht ab, wenn server/* veraltet fehlt
 npm test   # optional, empfohlen
 
 # Prozess neu starten (eines davon, je nach Setup):

@@ -4,17 +4,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { freshImport } from './helpers/fresh-import.js';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'ob-mode-'));
 process.env.ORANGE_DB_PATH = join(dataDir, 'mode.db');
 process.env.ORANGE_MASTER_KEY = 'cd'.repeat(32);
+delete process.env.ORANGE_CUSTODIAL_MODE;
+delete process.env.ORANGE_BARKEEPER_MODE;
+delete process.env.ORANGE_BARKEEPER_ALLOWLIST;
 
-// Module nach Env laden.
-const { config } = await import('../server/config.js');
+const { config } = await freshImport('server/config.js');
 const {
   initSelfCustodyWallet, isSelfCustody, loadKeypair, getAddress,
-} = await import('../server/wallet.js');
-const { insertUser, insertCredential, now } = await import('../server/db.js');
+} = await freshImport('server/wallet.js');
+const { insertUser, insertCredential, now } = await freshImport('server/db.js');
 
 before(() => {
   insertUser.run('u-nc', 'noncust', 'noncust', now(), 0);
