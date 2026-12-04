@@ -50,7 +50,7 @@
     const status = document.getElementById('status');
     const verifyStatus = document.getElementById('verify-status');
 
-    // Falls wir aus dem Redirect-Modus zurückkommen: Ergebnis auswerten.
+    // Redirect-Rückkehr: Zahlung / Verifizierung / Wallet-Login
     ob.checkReturn().then((res) => {
       if (!res) return;
       if (res.kind === 'verify') {
@@ -63,6 +63,13 @@
         ? `✅ Gekauft! Tx: ${res.digest ? res.digest.slice(0, 12) + '…' : ''} – viel Spaß mit dem Schwert!`
         : `Kauf nicht abgeschlossen (${res.status}).`;
     });
+
+    const loginRes = ob.checkLoginReturn();
+    if (loginRes) {
+      status.textContent = loginRes.kind === 'payout'
+        ? `✅ Auszahlungs-Adresse: ${loginRes.address.slice(0, 12)}…`
+        : `✅ Wallet verknüpft: ${loginRes.address.slice(0, 12)}… (Nonce an eure API senden)`;
+    }
 
     function shopAddress() {
       const to = document.getElementById('shop-address').value.trim();

@@ -405,6 +405,16 @@ await ob.requestPayment({ to, amountIota: '1.5', memo: 'Sword', mode: 'redirect'
 const res = await ob.checkReturn(); // { id, status, digest? } or null
 ```
 
+### Link wallet to your app (SDK)
+
+```js
+ob.openWalletLogin({
+  api: 'https://game.example/api',
+  returnUrl: 'https://game.example/auth/done',
+});
+const auth = ob.checkLoginReturn(); // on callback page
+```
+
 ## External app login (Mintly Lab & co.)
 
 Trusted apps can redirect users to Orange-Bar for **wallet-based sign-in** or to link a

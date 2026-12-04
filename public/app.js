@@ -1486,6 +1486,57 @@ async function createProject() {
 let payOrigin = null;
 let payReturnUrl = null;
 let payRequestId = null;
+let payReturnTimer = null;
+
+function payReturnAppName() {
+  if (!payReturnUrl) return null;
+  try { return new URL(payReturnUrl, location.origin).hostname.replace(/^www\./, ''); } catch { return null; }
+}
+
+function payBackToAppLabel() {
+  const app = payReturnAppName();
+  return app ? t('pay.backToApp').replace('{app}', app) : t('pay.backToAppGeneric');
+}
+
+async function returnToGameFromPay() {
+  const id = payRequestId;
+  if (!payReturnUrl || !id) return;
+  try {
+    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}`);
+    let status = pr.status;
+    if (status === 'pending') {
+      try { await api(`/api/pay/request/${encodeURIComponent(id)}/reject`, {}); } catch { /* egal */ }
+      status = 'rejected';
+    }
+    sessionStorage.removeItem('ob_pay_request');
+    show($('#pay-banner'), false);
+    redirectBack(id, status, pr.txDigest || undefined);
+  } catch {
+    redirectBack(id, 'rejected');
+  }
+}
+
+function showPayReturnPrompt(id, status, digest) {
+  clearTimeout(payReturnTimer);
+  const app = payReturnAppName();
+  const banner = $('#pay-banner');
+  const label = payBackToAppLabel();
+  const go = () => {
+    clearTimeout(payReturnTimer);
+    redirectBack(id, status, digest);
+  };
+  if (banner && app) {
+    const done = status === 'confirmed';
+    const hint = done ? t('pay.backAfterOk') : t('pay.backAfterOther');
+    banner.innerHTML = `${done ? '✅' : '↩️'} <strong>${hint}</strong><br />
+      <button id="btn-pay-back-app" type="button" class="primary" style="margin-top:10px">${label}</button>`;
+    banner.querySelector('#btn-pay-back-app').addEventListener('click', go);
+    show(banner, true);
+    payReturnTimer = setTimeout(go, 1600);
+  } else {
+    go();
+  }
+}
 
 async function maybeHandlePayRequest() {
   const params = new URLSearchParams(location.search);
@@ -1505,13 +1556,18 @@ async function maybeHandlePayRequest() {
     $('#send-to').value = pr.to;
     $('#send-amount').value = fmtIota(pr.amountNanos).replace(',', '.');
     const banner = $('#pay-banner');
+    const backBtn = payReturnUrl
+      ? `<button id="btn-pay-back-app" type="button" class="secondary" style="margin-top:10px">${payBackToAppLabel()}</button>`
+      : '';
     banner.innerHTML = `🎮 <strong>${t('pay.request')}</strong> · <code></code>${pr.memo ? ' – „<em></em>“' : ''}<br />
       <span class="muted small">${t('pay.check')}</span>
       ${pr.projectId ? `<button id="btn-claim-gas" class="secondary" style="margin-top:10px">⛽ ${t('pay.getgas')}</button>` : ''}
-      <button id="btn-pay-reject" class="secondary" style="margin-top:10px">${t('pay.reject')}</button>`;
+      <button id="btn-pay-reject" class="secondary" style="margin-top:10px">${t('pay.reject')}</button>
+      ${backBtn}`;
     banner.querySelector('code').textContent = pr.origin;
     if (pr.memo) banner.querySelector('em').textContent = pr.memo;
     banner.querySelector('#btn-pay-reject').addEventListener('click', rejectPayRequest);
+    banner.querySelector('#btn-pay-back-app')?.addEventListener('click', () => void returnToGameFromPay());
     if (pr.projectId) {
       banner.querySelector('#btn-claim-gas').addEventListener('click', () => claimGas(pr.id));
       // Ohne Guthaben automatisch einmal Gas anbieten (still, Fehler ignorieren).
@@ -1569,7 +1625,7 @@ function notifyGame(status, digest, id = payRequestId) {
     window.opener.postMessage({ type: 'orange-bar:payment', status, digest }, payOrigin);
     setTimeout(() => window.close(), 1200);
   } else if (payReturnUrl && id) {
-    redirectBack(id, status, digest);
+    showPayReturnPrompt(id, status, digest);
   } else if (id) {
     // Kein Return-Pfad: Status trotzdem in der UI zeigen (Spiel merkt nichts).
     toast(status === 'confirmed' ? t('send.txConfirmed') : status);

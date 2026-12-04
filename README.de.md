@@ -415,6 +415,23 @@ await ob.requestPayment({ to, amountIota: '1.5', memo: 'Schwert', mode: 'redirec
 const res = await ob.checkReturn(); // { id, status, digest? } oder null
 ```
 
+### Wallet mit Spiel verknüpfen (Redirect)
+
+```js
+// Spiel leitet zur Orange-Bar (api + returnUrl in ORANGE_TRUSTED_APPS freischalten):
+ob.openWalletLogin({
+  api: 'https://spiel.example/api',
+  returnUrl: 'https://spiel.example/auth/done',
+  // mode: 'payout' — nur Adresse, ohne Login-Challenge
+});
+
+// Auf der Callback-Seite:
+const auth = ob.checkLoginReturn();
+// login: { kind, address, nonce, signature|attest, exp?, displayName? }
+// payout: { kind: 'payout', address }
+if (auth) { /* serverseitig nonce + Signatur/Attest prüfen */ }
+```
+
 ## Lokal ausprobieren (nur Entwicklung)
 
 ```bash
