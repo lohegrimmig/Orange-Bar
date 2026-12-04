@@ -1599,8 +1599,6 @@ const KNOWN_APP_NAMES = {
 };
 
 function appDisplayName(cfg) {
-  const explicit = String(cfg?.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
-  if (explicit) return explicit;
   try {
     const url = new URL(String(cfg?.return || ''));
     return KNOWN_APP_NAMES[url.hostname] || url.hostname.replace(/^www\./i, '') || 'App';

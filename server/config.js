@@ -42,8 +42,12 @@ const EXTRA_APP_ORIGINS = (process.env.ORANGE_TRUSTED_APPS || '')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+const rpIdForApps = process.env.ORANGE_RP_ID || 'localhost';
+const allowLocalApps = process.env.ORANGE_ALLOW_LOCAL_APPS === '1'
+  || rpIdForApps === 'localhost'
+  || rpIdForApps === '127.0.0.1';
 export const TRUSTED_APP_ORIGINS = [...new Set([
-  ...(EXTRA_APP_ORIGINS.length ? [] : LOCAL_APP_ORIGINS),
+  ...(allowLocalApps ? LOCAL_APP_ORIGINS : []),
   ...PUBLIC_APP_ORIGINS,
   ...EXTRA_APP_ORIGINS,
 ])];
