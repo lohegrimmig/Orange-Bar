@@ -1591,6 +1591,22 @@ function redirectBack(id, status, digest) {
 // ---------- Externe App-Anmeldung (?app_login=1&api=…&return=…) ----------
 let appLoginCfg = null;
 
+const KNOWN_APP_NAMES = {
+  'iotabridge.mintlylab.com': 'IOTA Event Bridge',
+  'iotabridge.assistentenplanung.de': 'IOTA Event Bridge',
+  'mintlylab.com': 'Mintly Lab',
+  'www.mintlylab.com': 'Mintly Lab',
+};
+
+function appDisplayName(cfg) {
+  try {
+    const url = new URL(String(cfg?.return || ''));
+    return KNOWN_APP_NAMES[url.hostname] || url.hostname.replace(/^www\./i, '') || 'App';
+  } catch {
+    return 'App';
+  }
+}
+
 function readAppLoginFromUrl() {
   const params = new URLSearchParams(location.search);
   if (params.get('app_login') !== '1') return null;
@@ -1598,6 +1614,7 @@ function readAppLoginFromUrl() {
     return: params.get('return'),
     api: params.get('api'),
     mode: params.get('mode') === 'payout' ? 'payout' : 'login',
+    name: params.get('name') || '',
   };
   if (!cfg.return || !cfg.api) return null;
   sessionStorage.setItem('ob_app_login', JSON.stringify(cfg));
@@ -1623,31 +1640,81 @@ function clearAppLoginCfg() {
   sessionStorage.removeItem('ob_app_login');
 }
 
+function appLoginCopy(name, loggedIn, mode) {
+  const de = getLang() === 'de';
+  if (!loggedIn) {
+    return {
+      title: de ? `Anmeldung für ${name}` : `Sign in to ${name}`,
+      hint: de
+        ? 'Erstelle zuerst einen Passkey oder logge dich mit deinem Passkey ein. Danach bestätigst du nur noch diese App.'
+        : 'Create a passkey or sign in with your passkey first. Then you confirm only this app.',
+      button: de ? 'Zuerst Passkey' : 'Passkey first',
+    };
+  }
+  if (mode === 'payout') {
+    return {
+      title: `${t('app.payout')} · ${name}`,
+      hint: t('app.loginhint'),
+      button: de ? `${name} bestätigen` : `Confirm ${name}`,
+    };
+  }
+  return {
+    title: de ? `${name} bestätigen` : `Confirm ${name}`,
+    hint: de
+      ? 'Du bist mit deinem Passkey angemeldet. Der Button gibt nur diese App frei und leitet dich zurück.'
+      : 'You are signed in with your passkey. The button shares your wallet with this app only and sends you back.',
+    button: de ? `${name} bestätigen` : `Confirm ${name}`,
+  };
+}
+
 function maybeShowAppLoginBanner() {
   const cfg = loadAppLoginCfg();
   const banner = $('#app-login-banner');
-  if (!cfg || !banner) return;
+  if (!banner) return;
+  if (!cfg) {
+    show(banner, false);
+    return;
+  }
 
-  const appName = (() => {
-    try { return new URL(cfg.return).hostname.replace(/^www\./, ''); } catch { return 'App'; }
-  })();
-  const title = cfg.mode === 'payout'
-    ? `${t('app.payout')} · ${appName}`
-    : `${t('app.login')} · ${appName}`;
-
-  banner.innerHTML = `🔐 <strong>${title}</strong><br />
-    <span class="muted small">${t('app.loginhint')}</span>
-    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-      <button id="btn-app-login" class="primary">${t('app.loginconfirm')}</button>
-      <button id="btn-app-login-cancel" class="secondary">${t('pay.reject')}</button>
-    </div>
-    <p id="app-login-msg" class="msg" role="status"></p>`;
-  show(banner, true);
-  banner.querySelector('#btn-app-login-cancel').addEventListener('click', () => {
+  const loggedIn = Boolean(state.address);
+  const name = appDisplayName(cfg);
+  const copy = appLoginCopy(name, loggedIn, cfg.mode);
+  banner.replaceChildren();
+  const title = document.createElement('strong');
+  title.textContent = copy.title;
+  const hint = document.createElement('span');
+  hint.className = 'muted small';
+  hint.textContent = copy.hint;
+  const msg = document.createElement('p');
+  msg.id = 'app-login-msg';
+  msg.className = 'msg';
+  msg.setAttribute('role', 'status');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'btn-app-login';
+  button.className = 'primary';
+  button.textContent = copy.button;
+  button.addEventListener('click', () => {
+    if (!state.address) {
+      setMsg(msg, getLang() === 'de'
+        ? 'Bitte zuerst einen Passkey erstellen oder dich einloggen.'
+        : 'Create a passkey or sign in first.');
+      $('#username')?.focus();
+      return;
+    }
+    void confirmAppLogin();
+  });
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.id = 'btn-app-login-cancel';
+  cancel.className = 'secondary';
+  cancel.textContent = t('pay.reject');
+  cancel.addEventListener('click', () => {
     clearAppLoginCfg();
     show(banner, false);
   });
-  banner.querySelector('#btn-app-login').addEventListener('click', () => void confirmAppLogin());
+  banner.append(title, document.createElement('br'), hint, msg, button, cancel);
+  show(banner, true);
 }
 
 async function confirmAppLogin() {
@@ -2190,6 +2257,7 @@ async function init() {
     }
   } catch { /* nicht angemeldet */ }
   show($('#view-auth'), true);
+  maybeShowAppLoginBanner();
 }
 
 init();

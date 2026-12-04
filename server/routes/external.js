@@ -18,48 +18,41 @@ import { requireAuth } from '../session.js';
 export const externalRouter = Router();
 externalRouter.use(requireAuth);
 
-function parseOrigin(url) {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
-}
-
 function isTrustedAppOrigin(origin) {
   return origin && config.trustedAppOrigins.includes(origin);
 }
 
-function normalizeApiBase(apiBase) {
-  return String(apiBase || '').trim().replace(/\/+$/, '');
-}
-
-function apiOrigin(apiBase) {
-  const base = normalizeApiBase(apiBase);
-  if (!base) return null;
-  try {
-    return new URL(base.endsWith('/api') ? base : `${base}/api`).origin;
-  } catch {
-    return null;
-  }
-}
-
 function validateAppRequest(appApiBase, appReturnUrl) {
-  const returnOrigin = parseOrigin(appReturnUrl);
-  if (!returnOrigin || !isTrustedAppOrigin(returnOrigin)) {
+  let apiUrl;
+  let returnUrl;
+  try {
+    apiUrl = new URL(String(appApiBase || '').trim());
+    returnUrl = new URL(String(appReturnUrl || '').trim());
+  } catch {
+    return { error: 'Ungültige App-Adresse.' };
+  }
+  if (!['https:', 'http:'].includes(apiUrl.protocol) || !['https:', 'http:'].includes(returnUrl.protocol)) {
+    return { error: 'Nur http(s)-Adressen sind erlaubt.' };
+  }
+  if (apiUrl.username || apiUrl.password || apiUrl.search) {
+    return { error: 'App-API-URL ist ungültig.' };
+  }
+  const apiPath = apiUrl.pathname.replace(/\/+$/, '') || '/';
+  if (apiPath !== '/api') return { error: 'App-API-Pfad ist ungültig.' };
+  if (apiUrl.origin !== returnUrl.origin) {
+    return { error: 'App-API und Rückkehr müssen dieselbe Origin haben.' };
+  }
+  if (!isTrustedAppOrigin(returnUrl.origin)) {
     return { error: 'Rückleitungs-URL nicht erlaubt.' };
   }
-  const origin = apiOrigin(appApiBase);
-  if (!origin || !isTrustedAppOrigin(origin)) {
-    return { error: 'App-API nicht erlaubt.' };
-  }
-  return { returnOrigin, apiBase: normalizeApiBase(appApiBase) };
+  return { returnOrigin: returnUrl.origin, apiBase: `${apiUrl.origin}/api` };
 }
 
 async function fetchMintlyChallenge(apiBase, address) {
   const url = `${apiBase}/auth/wallet/challenge`;
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ address }),
   });

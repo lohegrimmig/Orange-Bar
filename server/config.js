@@ -23,12 +23,34 @@ export const ORIGINS = (process.env.ORANGE_ORIGINS || `http://localhost:${PORT}`
   .map((o) => o.trim())
   .filter(Boolean);
 
-// Externe Apps (z. B. Mintly Lab), die Orange-Bar für Login / Adressfreigabe nutzen dürfen.
-export const TRUSTED_APP_ORIGINS = (process.env.ORANGE_TRUSTED_APPS
-  || `http://localhost:5173,http://localhost:4173,https://mintlylab.com`)
+// Externe Apps, die Orange-Bar für Login / Adressfreigabe nutzen dürfen.
+// Öffentliche Erstparteien bleiben auch dann erlaubt, wenn ORANGE_TRUSTED_APPS
+// gesetzt ist und die Bridge-Origin dabei vergessen wurde.
+const LOCAL_APP_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+];
+const PUBLIC_APP_ORIGINS = [
+  'https://mintlylab.com',
+  'https://www.mintlylab.com',
+  'https://iotabridge.mintlylab.com',
+  'https://iotabridge.assistentenplanung.de',
+];
+const EXTRA_APP_ORIGINS = (process.env.ORANGE_TRUSTED_APPS || '')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+const rpIdForApps = process.env.ORANGE_RP_ID || 'localhost';
+const allowLocalApps = process.env.ORANGE_ALLOW_LOCAL_APPS === '1'
+  || rpIdForApps === 'localhost'
+  || rpIdForApps === '127.0.0.1';
+export const TRUSTED_APP_ORIGINS = [...new Set([
+  ...(allowLocalApps ? LOCAL_APP_ORIGINS : []),
+  ...PUBLIC_APP_ORIGINS,
+  ...EXTRA_APP_ORIGINS,
+])];
 
 export const config = {
   version: APP_VERSION,
