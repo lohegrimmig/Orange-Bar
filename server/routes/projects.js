@@ -11,6 +11,7 @@ import {
   publicProject, claimGas,
 } from '../projects.js';
 import { getBalance } from '../wallet.js';
+import { canCreateBarkeeper } from '../barkeeper-access.js';
 
 export const projectsRouter = Router();
 
@@ -68,6 +69,9 @@ projectsRouter.get('/:id/balance', async (req, res) => {
 
 // Projekt anlegen → Barkeeper werden. Secret wird nur EINMAL zurückgegeben.
 projectsRouter.post('/', (req, res) => {
+  if (!canCreateBarkeeper(req.user)) {
+    return res.status(403).json({ error: 'Barkeeper-Projekte dürfen auf dieser Instanz nicht angelegt werden.' });
+  }
   const name = String(req.body?.name || '').trim();
   if (name.length < 2) return res.status(400).json({ error: 'Bitte einen Projektnamen (min. 2 Zeichen) angeben.' });
   const { id, secret, project } = createProject(req.user.id, {

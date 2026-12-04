@@ -99,6 +99,7 @@ app.get('/api/config', (_req, res) => {
     version: config.version,
     rpName: config.rpName,
     networks: config.iotaNetworks,
+    barkeeperMode: config.barkeeperMode,
   });
 });
 

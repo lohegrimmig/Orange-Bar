@@ -78,4 +78,12 @@ export const config = {
   // ORANGE_CUSTODIAL_MODE=1 aktiviert den Legacy-Modus (MiCA-relevant!) – siehe docs/CUSTODIAL.md.
   custodialMode: process.env.ORANGE_CUSTODIAL_MODE === '1',
   walletMode: process.env.ORANGE_CUSTODIAL_MODE === '1' ? 'custodial' : 'non-custodial',
+
+  // Barkeeper: open = jeder Nutzer; allowlist = ORANGE_BARKEEPER_ALLOWLIST; disabled = kein Anlegen in der UI
+  barkeeperMode: (() => {
+    const m = (process.env.ORANGE_BARKEEPER_MODE || 'open').trim().toLowerCase();
+    return ['open', 'allowlist', 'disabled'].includes(m) ? m : 'open';
+  })(),
+  barkeeperAllowlist: (process.env.ORANGE_BARKEEPER_ALLOWLIST || '')
+    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 };

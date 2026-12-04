@@ -526,6 +526,8 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 | `ORANGE_MASTER_KEY` | 32-Byte-Hex-Key für die Wallet-/2FA-Verschlüsselung (**Pflicht in Produktion**, `openssl rand -hex 32`) | wird in `data/master.key` erzeugt |
 | `ORANGE_VAPID_PUBLIC/PRIVATE/SUBJECT` | Web-Push-Schlüssel | werden in `data/vapid.json` erzeugt |
 | `ORANGE_DB_PATH` | SQLite-Pfad | `data/orange-bar.db` |
+| `ORANGE_BARKEEPER_MODE` | Wer Projekte anlegen darf: `open` \| `allowlist` \| `disabled` | `open` |
+| `ORANGE_BARKEEPER_ALLOWLIST` | Bei `allowlist`: Nutzernamen oder User-IDs (kommagetrennt) | – |
 
 ## API-Überblick
 

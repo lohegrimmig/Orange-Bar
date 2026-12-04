@@ -11,6 +11,7 @@ import {
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
 import { config } from '../config.js';
+import { canCreateBarkeeper } from '../barkeeper-access.js';
 import {
   db, insertUser, getUserByName, getUserById, countUsers,
   insertCredential, getCredentialById, getCredentialsByUser, updateCredentialCounter,
@@ -136,6 +137,9 @@ authRouter.post('/register/verify', async (req, res) => {
     needsWalletSetup: !config.custodialMode,
     credentialId: credential.id,
     walletMode: config.walletMode,
+    custodialMode: config.custodialMode,
+    barkeeperCanCreate: canCreateBarkeeper(user),
+    barkeeperMode: config.barkeeperMode,
   });
 });
 
@@ -209,6 +213,9 @@ authRouter.post('/login/verify', async (req, res) => {
     address,
     needsWalletSetup: !config.custodialMode && !address,
     walletMode: config.walletMode,
+    custodialMode: config.custodialMode,
+    barkeeperCanCreate: canCreateBarkeeper(user),
+    barkeeperMode: config.barkeeperMode,
   });
 });
 
@@ -248,6 +255,9 @@ authRouter.post('/login/2fa', (req, res) => {
     address,
     needsWalletSetup: !config.custodialMode && !address,
     walletMode: config.walletMode,
+    custodialMode: config.custodialMode,
+    barkeeperCanCreate: canCreateBarkeeper(user),
+    barkeeperMode: config.barkeeperMode,
   });
 });
 
@@ -262,6 +272,8 @@ authRouter.get('/me', (req, res) => {
     needsWalletSetup: !config.custodialMode && !address,
     walletMode: config.walletMode,
     custodialMode: config.custodialMode,
+    barkeeperCanCreate: canCreateBarkeeper(req.user),
+    barkeeperMode: config.barkeeperMode,
   });
 });
 

@@ -79,6 +79,7 @@ const state = {
   user: null, address: null, network: 'testnet', networks: ['testnet', 'devnet', 'mainnet'],
   selfCustody: true, custodialMode: false, version: '',
   prfSupported: null, prfChecking: false,
+  barkeeperCanCreate: true, barkeeperMode: 'open', barkeeperHasProjects: false,
 };
 
 function usesSelfCustodySigning() {
@@ -183,7 +184,9 @@ async function loadAppConfig() {
     state.custodialMode = !!cfg.custodialMode;
     state.selfCustody = !state.custodialMode;
     state.version = cfg.version || state.version;
+    state.barkeeperMode = cfg.barkeeperMode || 'open';
     applyModeUi();
+    applyBarkeeperUi();
   } catch { /* Offline/Startup */ }
 }
 
@@ -437,11 +440,13 @@ async function logout() {
 }
 
 // ---------- Wallet ----------
-function enterWallet({ address, user, networks }) {
+function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMode }) {
   state.address = address;
   state.user = user;
   state.network = user.network || 'testnet';
   if (networks) state.networks = networks;
+  if (barkeeperCanCreate != null) state.barkeeperCanCreate = !!barkeeperCanCreate;
+  if (barkeeperMode) state.barkeeperMode = barkeeperMode;
 
   show($('#view-auth'), false);
   show($('#view-wallet'), true);
@@ -453,6 +458,7 @@ function enterWallet({ address, user, networks }) {
   applyNetworkUi();
   applyModeUi();
   renderSettings();
+  applyBarkeeperUi();
   goto('home');
   maybeHandlePayRequest();
   maybeShowAppLoginBanner();
@@ -1074,6 +1080,31 @@ async function sendNft() {
 }
 
 // ---------- 2FA (Einstellungen) ----------
+function applyBarkeeperUi() {
+  const card = $('#bk-card');
+  const denied = $('#bk-denied');
+  const section = $('#pane-settings .settings-section[data-i18n="set.sectionBarkeeper"]');
+  const showPanel = state.barkeeperCanCreate || state.barkeeperHasProjects;
+  if (card) show(card, showPanel);
+  const newBtn = $('#btn-new-project');
+  if (newBtn) show(newBtn, state.barkeeperCanCreate);
+  if (denied) {
+    if (!showPanel) {
+      const key = state.barkeeperMode === 'disabled' ? 'bk.deniedDisabled' : 'bk.deniedAllowlist';
+      const txt = $('#bk-denied-text');
+      if (txt) txt.textContent = t(key);
+      show(denied, true);
+    } else {
+      show(denied, false);
+    }
+  }
+  if (section) show(section, true);
+  const hint = $('#bk-card')?.querySelector('[data-i18n="bk.instanceHint"]');
+  if (hint) {
+    hint.textContent = t('bk.instanceHint').replace('{origin}', location.origin);
+  }
+}
+
 function renderSettings() {
   const seg = $('#network-choice');
   seg.innerHTML = '';
@@ -1362,6 +1393,8 @@ async function loadProjects() {
       box.innerHTML = `<p class="muted small" data-i18n="bk.none">Noch kein Projekt. Erstelle eines, um Barkeeper zu werden.</p>`;
     }
     for (const p of projects) box.appendChild(renderProject(p));
+    state.barkeeperHasProjects = projects.length > 0;
+    applyBarkeeperUi();
     applyI18n(box);
     box.dataset.loadedAt = String(Date.now()); // Signal: Re-Render abgeschlossen (u. a. für Tests)
   } catch (err) {
@@ -1384,6 +1417,8 @@ function renderProject(p) {
       <code class="p-station" title="Zum Aufladen hierhin IOTA senden"></code></div>
     <div class="p-row"><span class="muted small" data-i18n="bk.balance">Station-Guthaben</span>
       <strong class="p-balance"></strong></div>
+    <div class="field"><label data-i18n="bk.network">Netzwerk</label>
+      <select class="select p-network"></select></div>
     <div class="field"><label data-i18n="bk.gasper">Gas pro Bezug (IOTA)</label>
       <input class="p-gas" type="text" inputmode="decimal" /></div>
     <div class="field"><label data-i18n="bk.maxper">Max. Bezüge pro Nutzer</label>
@@ -1419,6 +1454,13 @@ function renderProject(p) {
       el.querySelector('.p-balance').textContent = r.balance == null ? '—' : `${fmtIota(r.balance)} IOTA`;
     })
     .catch(() => { el.querySelector('.p-balance').textContent = '—'; });
+  const netSel = el.querySelector('.p-network');
+  for (const net of state.networks) {
+    const o = document.createElement('option');
+    o.value = net; o.textContent = net;
+    if (net === p.network) o.selected = true;
+    netSel.appendChild(o);
+  }
   el.querySelector('.p-gas').value = fmtIota(p.gasPerGrant).replace(',', '.');
   el.querySelector('.p-max').value = p.maxGrantsPerUser;
   el.querySelector('.p-origins').value = (p.allowedOrigins || []).join('\n');
@@ -1438,7 +1480,7 @@ function renderProject(p) {
         maxGrantsPerUser: Number(el.querySelector('.p-max').value),
         allowedOrigins: el.querySelector('.p-origins').value.split('\n').map((s) => s.trim()).filter(Boolean),
         enabled: el.querySelector('.p-enabled').checked,
-        network: p.network,
+        network: el.querySelector('.p-network').value,
         agePolicy: Number(el.querySelector('.p-age').value),
       }, 'PATCH');
       setMsg(pmsg, '✅ ' + t('saved'), true);
@@ -2113,7 +2155,13 @@ function goto(name) {
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.goto === name));
   if (name === 'home') refreshHome();
   if (name === 'nfts') loadNfts();
-  if (name === 'settings') { loadProjects(); loadIdentity(); loadAgentTokens(); loadAgentStations(); }
+  if (name === 'settings') {
+    if (state.barkeeperCanCreate || state.barkeeperHasProjects) loadProjects();
+    else applyBarkeeperUi();
+    loadIdentity();
+    loadAgentTokens();
+    loadAgentStations();
+  }
   window.scrollTo({ top: 0 });
 }
 
