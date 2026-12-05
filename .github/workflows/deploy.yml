@@ -1,0 +1,81 @@
+name: Deploy to server
+
+# Deployt bei jedem Push auf main (oder manuell) per SSH auf den Wallet-Server.
+# Benötigte Repo-Secrets (Settings → Secrets and variables → Actions):
+#   DEPLOY_HOST      z. B. wallet.mintlylab.com oder Server-IP
+#   DEPLOY_USER      SSH-Benutzer
+#   DEPLOY_SSH_KEY   privater SSH-Key (nur für Deploy, ohne Passphrase)
+#   DEPLOY_PATH      Installationsverzeichnis, z. B. /var/www/orange-bar
+# Optional: DEPLOY_PORT (Default 22), DEPLOY_SERVICE (Default orange-bar),
+#           DEPLOY_HEALTH_URL (Default https://wallet.mintlylab.com/api/health)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/assert-repo-complete.sh
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prüfen, ob Secrets gesetzt sind
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          [ -n "$HOST" ] && [ -n "$KEY" ] || { echo "::error::DEPLOY_HOST / DEPLOY_SSH_KEY fehlen"; exit 1; }
+
+      - name: SSH vorbereiten
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          DPATH: ${{ secrets.DEPLOY_PATH }}
+          SERVICE: ${{ secrets.DEPLOY_SERVICE }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" "$USER_@$HOST" \
+            "DPATH='$DPATH' SERVICE='${SERVICE:-orange-bar}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$DPATH"
+          git fetch origin main
+          git reset --hard origin/main   # Server-Drift verwerfen: Git ist die Wahrheit
+          npm ci --omit=dev
+          bash scripts/assert-repo-complete.sh
+          grep -q ob_app_login public/app.js
+          for f in ob-path.js iota-sign.js webauthn-client.js i18n.js; do test -f "public/$f"; done
+          sudo systemctl restart "$SERVICE"
+          REMOTE
+
+      - name: Health-Check
+        env:
+          URL: ${{ secrets.DEPLOY_HEALTH_URL }}
+        run: |
+          sleep 5
+          curl -fsS "${URL:-https://wallet.mintlylab.com/api/health}"
