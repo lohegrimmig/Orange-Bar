@@ -1,7 +1,7 @@
 # Orange-Bar auf `wallet.mintlylab.com` deployen
 
 Dieses Dokument gilt für den **Mintly-Lab-Wallet-Host** und jeden anderen Produktiv-Server.
-Im GitHub-Repo **gibt es keine automatische CI/CD** – ein Push nach `main` aktualisiert **nicht** von selbst die Live-Seite.
+Ein Push nach `main` deployt automatisch über `.github/workflows/deploy.yml` (Tests → SSH → `git reset --hard origin/main` → Neustart → Health-Check). Voraussetzung: die Repo-Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PATH` sind gesetzt (Details im Workflow-Kopf). Der SSH-Benutzer braucht passwortloses `sudo systemctl restart orange-bar`. Ohne Secrets schlägt der Deploy-Job sichtbar fehl.
 
 ## 1. Ist Live schon aktuell?
 
