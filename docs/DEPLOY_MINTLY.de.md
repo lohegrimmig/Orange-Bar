@@ -95,6 +95,18 @@ Wird eine **Mintly-URL** fälschlich als ILF-Verknüpfung gespeichert, erscheint
 
 **Für Nutzer:** Nur **Wallet öffnen** über Mintly → normal. **Ins ILF-Spiel** → Verknüpfung **aus dem Spiel** starten (mit ILF-`app_login`-Link), nicht über die Mintly-Wallet-URL allein.
 
+### Mintly-Apps mit `api=https://…/api` (z. B. IOTA Event Bridge)
+
+Wenn die App **keinen** ILF-Pfad nutzt, muss `server/routes/ilf.js` auf dem Wallet-Host `api` mit Pfad `/api` als **Mintly-Backend** behandeln:
+
+1. `POST {api}/auth/wallet/challenge` → `nonce`
+2. HMAC mit `ORANGE_MINTLY_LOGIN_SECRET` (Payload: Adresse **lower case**, wie `server/routes/external.js`)
+3. Redirect zur `return`-URL mit `ob_login=1`, `ob_address`, `ob_nonce`, `ob_attest`, `ob_exp`
+
+Implementierung: **`server/lib/mintlyShopLink.js`** + Einbau in ILF laut **`contrib/ilf-mintly-bridge/`**. Integrator-Checkliste: **`docs/EXTERNAL_APP_LOGIN.md`**.
+
+**Ops:** `public/app.js` von GitHub `main` nicht auf einen ILF-Wallet-Build kopieren (und umgekehrt), ohne den jeweils passenden Server-Pfad mitzu-deployen.
+
 ## 7. Kurz-Checkliste NFT-Layout
 
 - [ ] Live `sw.js` = **v10** (oder höher)

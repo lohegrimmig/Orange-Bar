@@ -452,7 +452,7 @@ IOTA-Adresse (testnet) angelegt.
 
 ## Produktiv betreiben
 
-> **Mintly (`wallet.mintlylab.com`):** Deploy läuft **manuell auf dem Server**, nicht automatisch mit GitHub-Push. Checkliste und Live-Prüfung: **[docs/DEPLOY_MINTLY.de.md](docs/DEPLOY_MINTLY.de.md)** · `.\scripts\verify-live-deploy.ps1`
+> **Mintly (`wallet.mintlylab.com`):** Deploy läuft **manuell auf dem Server**, nicht automatisch mit GitHub-Push. Checkliste und Live-Prüfung: **[docs/DEPLOY_MINTLY.de.md](docs/DEPLOY_MINTLY.de.md)** · `.\scripts\verify-live-deploy.ps1` · **Externe Apps / Login:** **[docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md)**
 
 Orange-Bar ist ein **selbst zu hostender Dienst**. Für einen echten Einsatz:
 
