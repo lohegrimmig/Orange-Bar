@@ -14,10 +14,35 @@
 
 ## v1.2.4 (Dezember 2026) — Security-Fixes
 
+**Kurz:** Ein Security-Review hat vier kritische Lücken gefunden. Alle sind behoben und mit Regressionstests abgesichert (`tests/security-fixes.test.js`, 22 Tests). Dazu kommen ein App-Fix bei der Self-Custody-Aktivierung, verständlichere Fehlermeldungen und ein E2E-Test, der jetzt auch den Non-Custodial-Modus vollständig prüft. **Vor dem Update die Upgrade-Hinweise unten lesen** – es gibt einen Breaking Change und eine Pflicht-Variable.
+
+### Sicherheit
+
 - **Wallet-Setup mit Besitznachweis:** `POST /api/wallet/setup` leitet die Adresse serverseitig aus dem Public Key ab und verlangt eine Signatur (`proofSignatureB64`) über Instanz, Nutzer und Adresse. Vorher ließ sich eine fremde Adresse registrieren und per App-Login (Mintly) als eigene bestätigen.
-- **Zahlungsanfragen an die gebaute Tx gebunden:** `/api/wallet/tx/submit` ändert den Status einer Zahlungsanfrage nur, wenn die Tx-Bytes genau die sind, die `/tx/build` für diese Anfrage gebaut hat. Endzustände werden nie überschrieben. Vorher setzte jede beliebige Tx mit `payRequestId` die Anfrage auf `confirmed`.
-- **Facilitator: Beweis an den Zahler gebunden (Breaking):** Einmal-Nonce in der 402-Antwort + Signatur des Tx-Absenders über Nonce und Digest + Tx jünger als die Nonce. Neu: `POST /api/facilitator/nonce`, Header `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` bei `station/pay`. Siehe [docs/FACILITATOR.md](docs/FACILITATOR.md).
-- **Kein Fallback mehr auf `ORANGE_MASTER_KEY`** für das Mintly-Login-HMAC. `ORANGE_MINTLY_LOGIN_SECRET` ist Pflicht (≥ 32 Zeichen, ≠ Master-Key).
+- **Zahlungsanfragen an die gebaute Tx gebunden:** `/api/wallet/tx/submit` ändert den Status einer Zahlungsanfrage nur, wenn die Tx-Bytes genau die sind, die `/tx/build` für diese Anfrage gebaut hat. Geprüft wird, bevor irgendetwas on-chain ausgeführt wird. Endzustände (`confirmed`, `rejected`, …) werden nie überschrieben, NFT-Transfers können keine Zahlungsanfrage erfüllen. Vorher setzte jede beliebige Tx mit `payRequestId` die Anfrage auf `confirmed`.
+- **Facilitator: Beweis an den Zahler gebunden (Breaking):** Einmal-Nonce in der 402-Antwort + Signatur des Tx-Absenders über Nonce und Digest + Tx jünger als die Nonce. Nonce und Digest werden gemeinsam und genau einmal verbraucht. Damit sind Front-Running, das Wiederverwenden alter Zahlungen und das „Verbrennen“ fremder Belege über `/settle` nicht mehr möglich. Neu: `POST /api/facilitator/nonce`, Header `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` bei `POST /api/agent/station/pay` (der Server signiert dann nur den Digest der gerade ausgeführten Zahlung). Das MCP-Tool `pay_for_resource` nutzt den neuen Ablauf automatisch. Siehe [docs/FACILITATOR.md](docs/FACILITATOR.md).
+- **Kein Fallback mehr auf `ORANGE_MASTER_KEY`** für das Mintly-Login-HMAC. `ORANGE_MINTLY_LOGIN_SECRET` ist Pflicht (≥ 32 Zeichen, ≠ Master-Key). Fehlt es, warnt der Server beim Start und der externe App-Login ist deaktiviert.
+
+### App & API
+
+- **Self-Custody-Aktivierung:** Das PRF-Geheimnis wird jetzt genau vom Passkey geholt, mit dem gerade bestätigt wurde. Vorher kam die Auswahl aus einer zwischengespeicherten Liste – bei mehreren Passkeys gab es eine Kontoauswahl oder einen Abbruch, im schlimmsten Fall wurde der Seed für einen bereits gelöschten Passkey verschlüsselt.
+- **„Zu wenig Guthaben“ verständlich:** Statt des rohen SDK-Texts „No valid gas coins found …“ antwortet der Server mit `400` und `code: "insufficient-balance"`; die App zeigt „Nicht genug Guthaben für Betrag und Gas (Netzwerkgebühr).“ (EN/DE, andere Sprachen zeigen vorerst Englisch).
+- API-Fehler liefern ihren `code` im Client jetzt als `err.code` weiter; `GET /api/config` enthält zusätzlich `rpId`.
+- Service-Worker-Cache auf v17 – installierte PWAs laden die neuen Dateien beim nächsten Start.
+
+### Tests
+
+- 108 Unit-Tests (vorher 84), darunter die 22 Security-Regressionstests und ein Paritätstest, dass die Personal-Message-Signatur im Browser byte-identisch zum IOTA-SDK ist.
+- E2E: Die virtuellen Authenticatoren unterstützen jetzt PRF. Dadurch läuft der **Non-Custodial-Modus** komplett (`npm run test:e2e:nc`, 35 Checks), und der Umstieg Custodial → Self-Custody wird im Custodial-Lauf erstmals wirklich getestet statt übersprungen (`npm run test:e2e`, 34 Checks).
+- E2E unter Windows/macOS: Chrome bzw. Edge werden automatisch gefunden (sonst `CHROMIUM_PATH` setzen); der Modus lässt sich per `--non-custodial` wählen, das funktioniert auch in PowerShell.
+
+### Upgrade-Hinweise für Betreiber
+
+1. **`ORANGE_MINTLY_LOGIN_SECRET` setzen**, falls der Mintly-Login genutzt wird – auf **beiden** Seiten (Orange-Bar und App-Backend) denselben Wert, z. B. `openssl rand -hex 32`. Sonst funktioniert der Login nach dem Update nicht mehr.
+2. **Master-Key rotieren, falls das Secret bisher fehlte:** Dann hat die App das HMAC mit `ORANGE_MASTER_KEY` geprüft, d. h. der Master-Key ist der Gegenseite bekannt. Ein Rotations-Skript gibt es noch nicht – alle verschlüsselten Wallet-, Stations- und TOTP-Schlüssel müssen neu verschlüsselt werden.
+3. **Facilitator-Clients anpassen:** Clients, die nur `X-Payment-Digest` schicken, bekommen jetzt `402`. Eigene Merchants holen die Nonce per `paywall()` oder `POST /api/facilitator/nonce`.
+4. **Bestehende Wallets prüfen:** Wallets, deren `address` nicht zum gespeicherten `public_key` passt, könnten über die alte Lücke angelegt worden sein.
+5. **Spiele/Integrationen:** Zusätzlich zum Status `confirmed` den zurückgegebenen `ob_digest` on-chain prüfen (Empfänger und Betrag) – als zweite Absicherung.
 
 ## v1.2.0 (Juli 2026) — Facilitator (Zahlungsempfänger für Agenten)
 
@@ -559,7 +584,8 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 | `GET /api/projects/:id/grants` · `/:id/public` | Bezugs-Protokoll · öffentliche Projekt-Infos |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-Game-Zahlungsanfragen (CORS-offen, optional projektgebunden) |
 | `GET /api/facilitator/supported` | Unterstützte Netzwerke/Assets (x402-artig) |
-| `POST /api/facilitator/verify` · `/settle` | Zahlungsbeweis prüfen bzw. einmalig verbrauchen (siehe docs/FACILITATOR.md) |
+| `POST /api/facilitator/nonce` | Einmal-Nonce für eine 402-Antwort ausstellen (v1.2.4) |
+| `POST /api/facilitator/verify` · `/settle` | Zahlungsbeweis prüfen bzw. einmalig verbrauchen – seit v1.2.4 nur mit Nonce + Signatur des Zahlers (siehe docs/FACILITATOR.md) |
 
 ## Geräte, Wiederherstellung & Benachrichtigungen
 
@@ -579,7 +605,8 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 npm run dev       # Server mit Auto-Reload
 npm test          # Unit-Tests (node:test): Crypto, Wallet, TOTP, Gas, Projekte, Push,
                   #   sowie iota-sign (Signatur-Parität zum SDK) und PRF-Wrapping
-npm run test:e2e  # Mobile-E2E (iPhone + Android emuliert, virtueller Passkey)
+npm run test:e2e     # Mobile-E2E im Custodial-Modus (iPhone + Android emuliert, virtueller Passkey mit PRF)
+npm run test:e2e:nc  # dasselbe im Non-Custodial-Modus (Standard in Produktion)
 npm run icons     # App-Icons neu erzeugen
 ```
 
@@ -590,7 +617,9 @@ Stack: Node.js 20+, Express, better-sqlite3, `@simplewebauthn/server`, `web-push
 
 `npm run test:e2e` startet den Server und fährt mit einem virtuellen
 WebAuthn-Authenticator (User-Verification an = Face ID / Fingerabdruck) je einen
-emulierten **iPhone-** und **Android-Durchlauf** (**33 Checks**). Geprüft werden u. a.:
+emulierten **iPhone-** und **Android-Durchlauf** (**34 Checks**, im Non-Custodial-Modus
+mit `npm run test:e2e:nc` **35 Checks**). Der virtuelle Authenticator unterstützt PRF, damit
+laufen auch Wallet-Anlage per PRF und der Umstieg auf Self-Custody. Geprüft werden u. a.:
 Onboarding & Layout ohne Horizontal-Scroll, PWA-Manifest/Icons/iOS-Meta-Tags, Passkey-
 Registrierung & -Login, **Barkeeper-Projekt-Erstellung**, **Pro-Nutzer-Gas-Limit** und
 **Origin-Allowlist**, Netzwerk-Umschaltung inkl. Mainnet-Warnung, Empfangs-QR,
@@ -598,6 +627,11 @@ Sende-Flow mit Passkey, 2FA-Einrichtung + -Login (inkl. Ablehnung falscher Codes
 mehrere Geräte/Passkeys, In-Game-Zahlung (Popup **und** Redirect), **Sprachwechsel
 inkl. RTL**, Rate-Limiting und Auth-Guards. Mit `SCREENSHOT_DIR=./shots` werden
 Screenshots je Schritt abgelegt.
+
+Chrome bzw. Edge wird unter Linux, Windows und macOS automatisch gesucht; sonst den Pfad
+per `CHROMIUM_PATH` setzen (PowerShell: `$env:CHROMIUM_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"`).
+Ist das IOTA-Netz erreichbar, endet der Sende-Check mit leerem Test-Wallet bei „Nicht genug
+Guthaben“ – das ist das erwartete Ergebnis.
 
 > Die Emulation nutzt Chromium mit iPhone-/Android-Viewport & -UserAgent. Für einen
 > echten **WebKit/Safari**-Lauf `npx playwright install webkit` (Mac/Linux) und den

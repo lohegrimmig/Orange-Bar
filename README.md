@@ -14,10 +14,35 @@
 
 ## v1.2.4 (December 2026) — Security fixes
 
+**In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable.
+
+### Security
+
 - **Wallet setup requires proof of possession:** `POST /api/wallet/setup` derives the address from the public key server-side and requires a signature (`proofSignatureB64`) over instance, user and address. Previously any address could be registered and then attested to external apps (Mintly login).
-- **Pay requests bound to the built tx:** `/api/wallet/tx/submit` only updates a pay request when the tx bytes are exactly those `/tx/build` produced for it; final states are never overwritten. Previously any tx with a `payRequestId` marked the request `confirmed`.
-- **Facilitator proofs bound to the payer (breaking):** one-time nonce in the 402 response + signature of the tx sender over nonce and digest + tx newer than the nonce. New: `POST /api/facilitator/nonce`, headers `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` on `station/pay`. See [docs/FACILITATOR.md](docs/FACILITATOR.md).
-- **No more fallback to `ORANGE_MASTER_KEY`** for the Mintly login HMAC. `ORANGE_MINTLY_LOGIN_SECRET` is required (≥ 32 chars, ≠ master key).
+- **Pay requests bound to the built tx:** `/api/wallet/tx/submit` only updates a pay request when the tx bytes are exactly those `/tx/build` produced for it, checked before anything is executed on-chain. Final states (`confirmed`, `rejected`, …) are never overwritten, and NFT transfers can no longer fulfil a pay request. Previously any tx with a `payRequestId` marked the request `confirmed`.
+- **Facilitator proofs bound to the payer (breaking):** one-time nonce in the 402 response + signature of the tx sender over nonce and digest + tx newer than the nonce. Nonce and digest are consumed together, exactly once. This rules out front-running, reusing old payments and "burning" other people's proofs via `/settle`. New: `POST /api/facilitator/nonce`, headers `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` on `POST /api/agent/station/pay` (the server then signs only the digest of the payment it just made). The MCP tool `pay_for_resource` uses the new flow automatically. See [docs/FACILITATOR.md](docs/FACILITATOR.md).
+- **No more fallback to `ORANGE_MASTER_KEY`** for the Mintly login HMAC. `ORANGE_MINTLY_LOGIN_SECRET` is required (≥ 32 chars, ≠ master key). If it is missing, the server warns at startup and external app login is disabled.
+
+### App & API
+
+- **Enabling self-custody:** the PRF secret is now taken from exactly the passkey that was just used to confirm. Previously it came from a cached list – with several passkeys this caused an account picker or an abort, and in the worst case the seed was wrapped for a passkey that had already been deleted.
+- **Clear "insufficient balance" message:** instead of the raw SDK text "No valid gas coins found …", the server answers `400` with `code: "insufficient-balance"`, and the app shows "Not enough balance for the amount plus gas (network fee)." (EN/DE; other languages fall back to English for now).
+- API errors now pass their `code` on to the client as `err.code`; `GET /api/config` also returns `rpId`.
+- Service worker cache bumped to v17 – installed PWAs pick up the new files on next launch.
+
+### Tests
+
+- 108 unit tests (previously 84), including the 22 security regression tests and a parity test proving the in-browser personal-message signature is byte-identical to the IOTA SDK.
+- E2E: the virtual authenticators now support PRF. As a result **non-custodial mode** runs end to end (`npm run test:e2e:nc`, 35 checks), and the custodial → self-custody migration is actually tested in the custodial run for the first time instead of being skipped (`npm run test:e2e`, 34 checks).
+- E2E on Windows/macOS: Chrome or Edge is found automatically (otherwise set `CHROMIUM_PATH`); the mode can be picked with `--non-custodial`, which also works in PowerShell.
+
+### Upgrade notes for operators
+
+1. **Set `ORANGE_MINTLY_LOGIN_SECRET`** if Mintly login is used – the same value on **both** sides (Orange-Bar and the app backend), e.g. `openssl rand -hex 32`. Otherwise login stops working after the update.
+2. **Rotate the master key if the secret was missing until now:** the app then verified the HMAC with `ORANGE_MASTER_KEY`, i.e. the other side knows your master key. There is no rotation script yet – all encrypted wallet, station and TOTP keys must be re-encrypted.
+3. **Update facilitator clients:** clients that only send `X-Payment-Digest` now get `402`. Your own merchants get the nonce via `paywall()` or `POST /api/facilitator/nonce`.
+4. **Check existing wallets:** wallets whose `address` does not match the stored `public_key` may have been created through the old vulnerability.
+5. **Games/integrations:** in addition to the `confirmed` status, verify the returned `ob_digest` on-chain (recipient and amount) as a second safeguard.
 
 ## v1.2.0 (July 2026) — Facilitator (a payee for agents)
 
@@ -549,7 +574,8 @@ All options are environment variables, see [`.env.example`](.env.example):
 | `GET /api/projects/:id/grants` · `/:id/public` | Draw log · public project info |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-game payment requests (CORS-open, optionally project-bound) |
 | `GET /api/facilitator/supported` | Supported networks/assets (x402-style) |
-| `POST /api/facilitator/verify` · `/settle` | Check vs. one-time consume a payment proof (see docs/FACILITATOR.md) |
+| `POST /api/facilitator/nonce` | Issue a one-time payment nonce for a 402 response (v1.2.4) |
+| `POST /api/facilitator/verify` · `/settle` | Check vs. one-time consume a payment proof – requires nonce + payer signature since v1.2.4 (see docs/FACILITATOR.md) |
 
 ## Devices, recovery & notifications
 
@@ -568,7 +594,8 @@ All options are environment variables, see [`.env.example`](.env.example):
 npm run dev       # server with auto-reload
 npm test          # unit tests (node:test): crypto, wallet, TOTP, gas, projects, push,
                   #   plus iota-sign (signature parity with the SDK) and PRF wrapping
-npm run test:e2e  # mobile E2E (iPhone + Android emulation, virtual passkey)
+npm run test:e2e     # mobile E2E in custodial mode (iPhone + Android emulation, virtual passkey with PRF)
+npm run test:e2e:nc  # the same in non-custodial mode (the production default)
 npm run icons     # regenerate app icons
 ```
 
@@ -580,13 +607,20 @@ languages).
 
 `npm run test:e2e` starts the server and drives a real Chromium browser with a
 **virtual WebAuthn authenticator** (user verification on = Face ID / fingerprint)
-through an emulated **iPhone** and **Android** run (**33 checks**). Covered, among
+through an emulated **iPhone** and **Android** run (**34 checks**; **35 checks** in
+non-custodial mode via `npm run test:e2e:nc`). The virtual authenticator supports PRF, so
+PRF wallet creation and the switch to self-custody are covered too. Covered, among
 others: onboarding & layout with no horizontal scroll, PWA manifest/icons/iOS meta tags,
 passkey registration & login, **Barkeeper project creation**, **per-user gas limit** and
 **origin allowlist**, network switching incl. mainnet warning, receive QR, send flow
 with passkey, 2FA setup + login (incl. rejecting wrong codes), multiple devices/passkeys,
 in-game payment (popup **and** redirect), **language switching incl. RTL**, rate limiting
 and auth guards. With `SCREENSHOT_DIR=./shots`, a screenshot is saved at each step.
+
+Chrome or Edge is located automatically on Linux, Windows and macOS; otherwise set the path
+via `CHROMIUM_PATH` (PowerShell: `$env:CHROMIUM_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"`).
+If the IOTA network is reachable, the send check ends with "Not enough balance" because the
+test wallet is empty – that is the expected outcome.
 
 > The emulation uses Chromium with an iPhone/Android viewport & user agent. For a real
 > **WebKit/Safari** run, install it with `npx playwright install webkit` (Mac/Linux) and
