@@ -17,43 +17,30 @@ import {
 } from '../db.js';
 import {
   getAddress, getBalance, getOwnedObjects, getActivity,
-  sendIota, sendObject, isValidAddress, NANOS_PER_IOTA,
+  sendIota, sendObject, executePreparedTransaction, signOwnerPersonalMessage, isValidAddress, NANOS_PER_IOTA,
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
-  buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
-  initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
+  buildTransferBytes, submitSignedTransaction,
 } from '../wallet.js';
 import { requireAuth } from '../session.js';
+import { marketPayload } from '../ilf-marketplace.js';
 import { policyCheck } from '../identity/policy.js';
-import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
 
 export const walletRouter = Router();
 walletRouter.use(requireAuth);
 
-const custodialOnly = (_req, res, next) => {
-  if (!config.custodialMode) {
-    return res.status(403).json({
-      error: 'Dieser Endpunkt ist nur im Custodial-Modus verfügbar (ORANGE_CUSTODIAL_MODE=1). Standard ist Non-Custodial – siehe docs/CUSTODIAL.md.',
-      code: 'custodial-only',
-    });
-  }
-  next();
-};
-
-// Migration Custodial → Self-Custody: erlaubt, solange der Server noch einen
-// Schlüssel für dieses Wallet hält – unabhängig vom Server-Modus. Sonst wären
-// Altkonten aus der Custodial-Zeit im Non-Custodial-Betrieb eingefroren
-// (tx/build verlangt Self-Custody, die Migration war aber custodialOnly).
-const requireServerKey = (req, res, next) => {
-  const row = getWalletByUser.get(req.user.id);
-  if (!row) return res.status(404).json({ error: 'Kein Wallet vorhanden.' });
-  if (row.self_custody) return res.status(409).json({ error: 'Bereits Self-Custody.' });
-  if (!row.key_ciphertext?.length) {
-    return res.status(409).json({ error: 'Kein Server-Schlüssel für dieses Wallet vorhanden.' });
-  }
-  next();
-};
-
 const userNetwork = (req) => req.user.network || config.iotaNetwork;
+
+// ILF_CHECKOUT_BRIDGE_V2: Shop-Zahlungen nutzen das Barkeeper-Projekt-Netzwerk (nicht nur User-Default).
+function paymentNetwork(req, payRequestId) {
+  if (payRequestId) {
+    const pr = getPayRequest.get(String(payRequestId));
+    if (pr?.project_id) {
+      const project = getProject.get(pr.project_id);
+      if (project?.enabled) return project.network;
+    }
+  }
+  return userNetwork(req);
+}
 
 walletRouter.get('/summary', async (req, res) => {
   const address = getAddress(req.user.id);
@@ -104,15 +91,31 @@ walletRouter.get('/activity', async (req, res) => {
   }
 });
 
-// ---------- Transaktion vorbereiten (nur Custodial-Modus) ----------
-// body: { kind: 'iota'|'nft', to, amountNanos?, objectId?, payRequestId? }
-walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
-  const { kind, to, amountNanos, objectId, payRequestId } = req.body || {};
-  if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse (0x + 64 Hex-Zeichen).' });
-
-  const network = userNetwork(req);
+// ---------- Transaktion vorbereiten ----------
+// body: { kind: 'iota'|'nft'|'programmable', to, amountNanos?, objectId?, payRequestId?, txBytesB64?, mintOrderId? }
+walletRouter.post('/tx/prepare', async (req, res) => {
+  const { kind, to, amountNanos, objectId, payRequestId, txBytesB64, mintOrderId } = req.body || {};
+  const network = paymentNetwork(req, payRequestId);
   let tx;
-  if (kind === 'iota') {
+  if (kind === 'marketplace') {
+    try {
+      const p = await marketPayload(req.body?.engine, req.body?.stage, getAddress(req.user.id));
+      tx = { kind, txBytesB64: p.tx_bytes_b64, network: p.chain.slice(5), stage: req.body.stage };
+    } catch (err) { return res.status(400).json({ error: err.message }); }
+  } else if (kind === 'programmable') {
+    if (typeof txBytesB64 !== 'string' || txBytesB64.length < 16) {
+      return res.status(400).json({ error: 'Fehlende Transaktionsdaten.' });
+    }
+    tx = { kind, txBytesB64, mintOrderId: mintOrderId || null, network };
+  } else if (kind === 'owner_sign') {
+    const messageB64 = String(req.body?.messageB64 || '');
+    const signId = String(req.body?.signId || '');
+    if (messageB64.length < 8 || !signId.trim()) {
+      return res.status(400).json({ error: 'Fehlende Signatur-Daten.' });
+    }
+    tx = { kind, messageB64, signId: signId.trim() };
+  } else if (kind === 'iota') {
+    if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse (0x + 64 Hex-Zeichen).' });
     let amount;
     try { amount = BigInt(amountNanos); } catch { amount = 0n; }
     if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
@@ -123,9 +126,9 @@ walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
     }
     tx = { kind, to, objectId, network };
   } else {
-    return res.status(400).json({ error: "kind muss 'iota' oder 'nft' sein." });
+    return res.status(400).json({ error: "kind muss 'iota', 'nft', 'programmable' oder 'owner_sign' sein." });
   }
-  if (payRequestId) {
+  if (payRequestId && kind !== 'programmable') {
     const pr = getPayRequest.get(String(payRequestId));
     if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
       return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.' });
@@ -167,8 +170,8 @@ walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
   res.json({ challengeId, options, tx });
 });
 
-// ---------- Transaktion mit Passkey bestätigen & ausführen (nur Custodial) ----------
-walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
+// ---------- Transaktion mit Passkey bestätigen & ausführen ----------
+walletRouter.post('/tx/confirm', async (req, res) => {
   const { challengeId, response } = req.body || {};
   const row = getChallenge.get(String(challengeId || ''));
   if (!row || row.kind !== 'tx' || row.user_id !== req.user.id) {
@@ -207,19 +210,18 @@ walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
 
   const tx = JSON.parse(row.payload);
   try {
-    const result = tx.kind === 'iota'
+    const result = (tx.kind === 'programmable' || tx.kind === 'marketplace')
+      ? await executePreparedTransaction(tx.network, req.user.id, tx.txBytesB64)
+      : tx.kind === 'owner_sign'
+      ? await signOwnerPersonalMessage(req.user.id, tx.messageB64)
+      : tx.kind === 'iota'
       ? await sendIota(tx.network, req.user.id, tx.to, tx.amountNanos)
       : await sendObject(tx.network, req.user.id, tx.objectId, tx.to);
     if (tx.payRequestId) {
-      updatePayRequestStatus.run(
-        payRequestStatusFromChain(result.status, result.digest),
-        result.digest,
-        tx.payRequestId,
-      );
+      updatePayRequestStatus.run(result.status === 'success' ? 'confirmed' : 'pending', result.digest, tx.payRequestId);
     }
     res.json({ ok: true, ...result, tx });
   } catch (err) {
-    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion fehlgeschlagen: ${err.message}` });
   }
 });
@@ -232,8 +234,6 @@ walletRouter.get('/custody', (req, res) => {
   const selfCustody = isSelfCustody(req.user.id);
   res.json({
     selfCustody,
-    walletMode: config.walletMode,
-    custodialMode: config.custodialMode,
     keys: selfCustody ? getSelfCustodyKeys.all(req.user.id) : [],
     credentials: getCredentialsByUser.all(req.user.id).map((c) => ({
       id: c.id, transports: JSON.parse(c.transports || '[]'),
@@ -241,42 +241,9 @@ walletRouter.get('/custody', (req, res) => {
   });
 });
 
-// Non-Custodial: Wallet nach Registrierung per PRF anlegen (Server erhält nie den Klartext-Seed).
-walletRouter.post('/setup', async (req, res) => {
-  if (config.custodialMode) {
-    return res.status(400).json({ error: 'Wallet-Setup nur im Non-Custodial-Modus nötig.' });
-  }
-  if (getWalletByUser.get(req.user.id)) {
-    return res.status(409).json({ error: 'Wallet existiert bereits.' });
-  }
-  const { credentialId, address, wrapped, publicKeyB64, proofSignatureB64 } = req.body || {};
-  const cred = getCredentialById.get(String(credentialId || ''));
-  if (!cred || cred.user_id !== req.user.id) {
-    return res.status(403).json({ error: 'Passkey gehört nicht zu diesem Konto.' });
-  }
-  let publicKey;
-  try {
-    publicKey = Buffer.from(String(publicKeyB64 || ''), 'base64');
-  } catch {
-    return res.status(400).json({ error: 'Ungültiger Public Key.' });
-  }
-  try {
-    const result = await initSelfCustodyWallet(req.user.id, {
-      address: String(address || ''),
-      publicKey,
-      credentialId: cred.id,
-      wrapped: String(wrapped || ''),
-      proofSignature: String(proofSignatureB64 || ''),
-    });
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Seed-Export nur mit frischer Passkey-Bestätigung und nur solange der Server
-// noch einen Schlüssel hält (auch für Altkonten im Non-Custodial-Modus).
-walletRouter.post('/custody/export/options', requireServerKey, async (req, res) => {
+// Seed-Export nur mit frischer Passkey-Bestätigung und nur solange custodial.
+walletRouter.post('/custody/export/options', async (req, res) => {
+  if (isSelfCustody(req.user.id)) return res.status(409).json({ error: 'Bereits Self-Custody.' });
   const allowCredentials = getCredentialsByUser.all(req.user.id).map((c) => ({
     id: c.id, transports: JSON.parse(c.transports || '[]'),
   }));
@@ -288,7 +255,7 @@ walletRouter.post('/custody/export/options', requireServerKey, async (req, res) 
   res.json({ challengeId, options });
 });
 
-walletRouter.post('/custody/export/verify', requireServerKey, (req, res) => {
+walletRouter.post('/custody/export/verify', (req, res) => {
   const { challengeId, response } = req.body || {};
   const row = getChallenge.get(String(challengeId || ''));
   if (!row || row.kind !== 'export' || row.user_id !== req.user.id) {
@@ -315,11 +282,12 @@ walletRouter.post('/custody/export/verify', requireServerKey, (req, res) => {
 
 // Self-Custody aktivieren: verschlüsselten Seed für den aktuellen Passkey ablegen
 // und den serverseitigen Schlüssel löschen (Punkt ohne Rückkehr).
-walletRouter.post('/custody/enable', requireServerKey, (req, res) => {
+walletRouter.post('/custody/enable', (req, res) => {
   const { credentialId, wrapped } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
   if (typeof wrapped !== 'string' || wrapped.length < 20) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (isSelfCustody(req.user.id)) return res.status(409).json({ error: 'Bereits Self-Custody.' });
   enableSelfCustody(req.user.id, cred.id, wrapped);
   res.json({ ok: true });
 });
@@ -338,108 +306,35 @@ walletRouter.post('/custody/enroll', (req, res) => {
   }
 });
 
-// Legacy-Konto aus der Custodial-Zeit: kann erst nach der Migration selbst signieren.
-// Leeres/zu kleines Wallet: verständliche Meldung + Code statt roher SDK-Text.
-const insufficientFunds = (res) => res.status(400).json({
-  error: 'Nicht genug Guthaben für Betrag und Gas (Transaktionsgebühr).',
-  code: 'insufficient-balance',
-});
-
-const notSelfCustody = (res) => res.status(400).json({
-  error: 'Kein Self-Custody-Wallet – dieses Konto stammt noch aus dem Custodial-Modus. Bitte unter Mehr → Sicherheit auf Self-Custody umstellen.',
-  code: 'not-self-custody',
-});
-
-// Tx-Bytes bauen, die der Client selbst signiert (Self-Custody / Non-Custodial).
+// Tx-Bytes bauen, die der Client selbst signiert (Self-Custody).
 walletRouter.post('/tx/build', async (req, res) => {
-  if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
-  const { to, amountNanos, objectId, payRequestId } = req.body || {};
-  const network = userNetwork(req);
-  let txMeta = null;
-  let pr = null;
-  if (payRequestId) {
-    pr = getPayRequest.get(String(payRequestId));
-    if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
-      return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.' });
-    }
-    if (objectId) {
-      return res.status(400).json({ error: 'Zahlungsanfragen können nur mit IOTA bezahlt werden.' });
-    }
-    txMeta = { payRequestId: pr.id, payOrigin: pr.origin };
-  }
+  if (!isSelfCustody(req.user.id)) return res.status(400).json({ error: 'Kein Self-Custody-Wallet.' });
+  const { to, amountNanos } = req.body || {};
+  if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse.' });
+  let amount;
+  try { amount = BigInt(amountNanos); } catch { amount = 0n; }
+  if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
   try {
-    if (objectId) {
-      if (!/^0x[0-9a-fA-F]+$/.test(String(objectId))) {
-        return res.status(400).json({ error: 'Ungültige Objekt-ID.' });
-      }
-      if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse.' });
-      const txBytesB64 = await buildObjectTransferBytes(network, getAddress(req.user.id), objectId, to);
-      return res.json({ txBytesB64, tx: { kind: 'nft', to, objectId, network, ...txMeta } });
-    }
-    if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse.' });
-    let amount;
-    try { amount = BigInt(amountNanos); } catch { amount = 0n; }
-    if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
-    if (pr) {
-      if (pr.to_address !== to || pr.amount !== amount.toString()) {
-        return res.status(400).json({ error: 'Zahlungsanfrage passt nicht zur Transaktion.' });
-      }
-      if (pr.project_id) {
-        const project = getProject.get(pr.project_id);
-        const check = policyCheck(project, req.user.id);
-        if (!check.ok) {
-          return res.status(403).json({
-            error: 'Für dieses Projekt ist eine Altersverifizierung erforderlich.',
-            code: 'policy-required', missing: check.missing, projectId: project.id,
-          });
-        }
-      }
-    }
-    const txBytesB64 = await buildTransferBytes(network, getAddress(req.user.id), to, amount.toString());
-    if (pr) {
-      bindPayRequestTx({
-        userId: req.user.id,
-        payRequestId: pr.id,
-        txBytesB64,
-        expiresAt: Math.min(pr.expires_at, now() + config.txChallengeTtlSeconds),
-      });
-    }
-    res.json({
-      txBytesB64,
-      tx: { kind: 'iota', to, amountNanos: amount.toString(), network, ...txMeta },
-    });
+    const txBytesB64 = await buildTransferBytes(userNetwork(req), getAddress(req.user.id), to, amount.toString());
+    res.json({ txBytesB64 });
   } catch (err) {
-    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion konnte nicht gebaut werden: ${err.message}` });
   }
 });
 
 // Clientseitig signierte Transaktion ausführen.
 walletRouter.post('/tx/submit', async (req, res) => {
-  if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
-  const { txBytesB64, signatureB64, payRequestId } = req.body || {};
+  if (!isSelfCustody(req.user.id)) return res.status(400).json({ error: 'Kein Self-Custody-Wallet.' });
+  const { txBytesB64, signatureB64 } = req.body || {};
   if (!txBytesB64 || !signatureB64) return res.status(400).json({ error: 'Fehlende Signaturdaten.' });
-  // Mit payRequestId nur Bytes akzeptieren, die /tx/build für genau diese Anfrage
-  // gebaut hat – geprüft BEVOR irgendetwas on-chain ausgeführt wird.
-  let binding = null;
-  if (payRequestId) {
-    const pr = getPayRequest.get(String(payRequestId));
-    if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
-      return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.', code: 'pay-request' });
-    }
-    binding = checkPayRequestTx({ userId: req.user.id, payRequestId: pr.id, txBytesB64 });
-    if (!binding.ok) return res.status(400).json({ error: binding.error, code: 'pay-request-mismatch' });
-  }
   try {
-    const result = await submitSignedTransaction(userNetwork(req), txBytesB64, signatureB64);
-    if (binding) {
-      consumePayRequestTx(binding.id);
-      updatePayRequestStatus.run(
-        payRequestStatusFromChain(result.status, result.digest),
-        result.digest,
-        payRequestId,
-      );
+    let network = userNetwork(req);
+    if (req.body?.marketStage) {
+      const p = await marketPayload(req.body.engine, req.body.marketStage, getAddress(req.user.id));
+      if (p.tx_bytes_b64 !== txBytesB64) throw new Error('Transaktion stimmt nicht mit der geprüften Anfrage überein.');
+      network = p.chain.slice(5);
     }
+    const result = await submitSignedTransaction(network, txBytesB64, signatureB64);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(502).json({ error: `Transaktion fehlgeschlagen: ${err.message}` });

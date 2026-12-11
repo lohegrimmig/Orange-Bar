@@ -9,12 +9,11 @@ import { NANOS_PER_IOTA, fromBase64, toBase64 } from '@iota/iota-sdk/utils';
 import { decodeIotaPrivateKey } from '@iota/iota-sdk/cryptography';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
-import { addressFromEd25519PublicKey, walletSetupMessage, verifyAddressSignature } from './proof.js';
 import { encrypt, decrypt } from './crypto.js';
 import {
   insertWallet, getWalletByUser,
   getStation, insertStation, insertGasGrant,
-  setWalletSelfCustody, upsertSelfCustodyKey, setWalletPublicKey, now,
+  setWalletSelfCustody, upsertSelfCustodyKey, now,
 } from './db.js';
 
 export { NANOS_PER_IOTA };
@@ -41,11 +40,10 @@ export function createWalletForUser(userId) {
   return { address };
 }
 
-/** Lädt das entschlüsselte Keypair eines Nutzers (nur Custodial). */
+/** Lädt das entschlüsselte Keypair eines Nutzers. */
 export function loadKeypair(userId) {
   const row = getWalletByUser.get(userId);
-  if (!row || row.self_custody) return null;
-  if (!row.key_ciphertext?.length) return null;
+  if (!row) return null;
   const secret = decrypt(row.key_ciphertext).toString('utf8');
   return Ed25519Keypair.fromSecretKey(secret);
 }
@@ -55,104 +53,75 @@ export function getAddress(userId) {
   return row ? row.address : null;
 }
 
-/** Ed25519-Signatur über eine Personal Message (Mintly-Login-Challenge o. Ä.). */
-export async function signPersonalMessageForUser(userId, message) {
-  const keypair = loadKeypair(userId);
-  if (!keypair) throw new Error('Kein Wallet vorhanden.');
-  const bytes = typeof message === 'string' ? new TextEncoder().encode(message) : message;
-  const { signature } = await keypair.signPersonalMessage(bytes);
-  return { address: keypair.getPublicKey().toIotaAddress(), signature };
-}
-
 /** IOTA-Guthaben (in Nanos) einer Adresse. */
 export async function getBalance(network, address) {
   const bal = await getClient(network).getBalance({ owner: address });
   return { coinType: bal.coinType, totalBalance: bal.totalBalance };
 }
 
-/** Eigene Objekte (NFTs & Co.) einer Adresse, mit Anzeige-Metadaten.
- *  Display-Standard wenn vorhanden; sonst Felder aus Move-Content
- *  (z. B. Mintly ForgeCard: name / image_url in content.fields). */
+function mapOwnedObject(d) {
+  const fields = d.content?.fields || {};
+  const display = { ...(d.display?.data || {}) };
+  if (!display.image_url && fields.image_url) display.image_url = fields.image_url;
+  if (!display.name && fields.creature_id) display.name = `ILF Creature · ${fields.creature_id}`;
+  if (!display.name && fields.egg_id) display.name = `ILF Egg · ${fields.egg_id}`;
+  const hasDisplay = Boolean(d.display?.data || display.image_url || display.name);
+  return {
+    objectId: d.objectId,
+    type: d.type,
+    display: hasDisplay ? display : null,
+  };
+}
+
+function ilfNftSortKey(type) {
+  const t = String(type || '');
+  if (t.includes('::CreatureNFT')) return 0;
+  if (t.includes('::EggNFT')) return 1;
+  return 2;
+}
+
+/** Eigene Objekte (NFTs & Co.) einer Adresse, mit Anzeige-Metadaten. */
 export async function getOwnedObjects(network, address, cursor = null) {
-  const page = await getClient(network).getOwnedObjects({
-    owner: address,
-    cursor: cursor || undefined,
-    limit: 50,
-    options: { showType: true, showDisplay: true, showContent: true },
-  });
-  const objects = page.data
-    .map((o) => o.data)
-    .filter(Boolean)
+  const client = getClient(network);
+  const opts = { showType: true, showDisplay: true, showContent: true };
+  const maxPages = 40;
+  let pageCursor = cursor || undefined;
+  const raw = [];
+  let lastHasNext = false;
+  let lastNextCursor = null;
+
+  for (let i = 0; i < maxPages; i += 1) {
+    const page = await client.getOwnedObjects({
+      owner: address,
+      cursor: pageCursor,
+      limit: 50,
+      options: opts,
+    });
+    for (const o of page.data) {
+      if (o.data) raw.push(o.data);
+    }
+    lastHasNext = Boolean(page.hasNextPage);
+    lastNextCursor = page.nextCursor || null;
+    if (cursor || !page.hasNextPage) break;
+    pageCursor = page.nextCursor;
+  }
+
+  const objects = raw
     // Gas-/Coin-Objekte nicht als "NFTs" listen
-    .filter((d) => !isCoinType(d.type || ''))
-    .map((d) => ({
-      objectId: d.objectId,
-      type: d.type,
-      display: displayFromObject(d),
-      collectionHint: collectionHintFromObject(d),
-    }));
-  return { objects, nextCursor: page.hasNextPage ? page.nextCursor : null };
-}
+    .filter((d) => !(d.type || '').startsWith('0x2::coin::Coin<'))
+    .map(mapOwnedObject)
+    .sort((a, b) => {
+      const ka = ilfNftSortKey(a.type);
+      const kb = ilfNftSortKey(b.type);
+      if (ka !== kb) return ka - kb;
+      return String(a.objectId).localeCompare(String(b.objectId));
+    });
 
-function isCoinType(type) {
-  return /::coin::Coin</.test(type) || type.startsWith('0x2::coin::Coin<');
-}
-
-const COLLECTION_HINT_KEYS = [
-  'collection', 'collection_name', 'collectionName', 'issuerName', 'issuer_name',
-  'creator', 'project_name', 'series', 'set_name', 'setName',
-];
-
-function readStringField(from, key) {
-  const v = from?.[key];
-  if (typeof v === 'string' && v.trim()) return v.trim();
-  if (v && typeof v === 'object' && typeof v.fields?.vec === 'string' && v.fields.vec.trim()) {
-    return v.fields.vec.trim();
-  }
-  return null;
-}
-
-function brandFromProjectUrl(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
-  try {
-    const host = new URL(raw.trim()).hostname.replace(/^www\./i, '');
-    const label = host.split('.').filter(Boolean)[0];
-    if (!label || label.length < 2) return null;
-    return label.charAt(0).toUpperCase() + label.slice(1);
-  } catch {
-    return null;
-  }
-}
-
-/** Menschenlesbarer Sammlungsname aus Display/Move (IRC27, Object Display, Felder). */
-export function collectionHintFromObject(d) {
-  const fromDisplay = d.display?.data && typeof d.display.data === 'object' ? d.display.data : {};
-  const fields = d.content?.dataType === 'moveObject' && d.content.fields ? d.content.fields : {};
-  for (const key of COLLECTION_HINT_KEYS) {
-    const v = readStringField(fromDisplay, key) || readStringField(fields, key);
-    if (v) return v;
-  }
-  return brandFromProjectUrl(fromDisplay.project_url || fields.project_url)
-    || brandFromProjectUrl(fromDisplay.link || fields.link);
-}
-
-/** Baut ein Display-Objekt aus Display-Standard und/oder Move-Feldern. */
-export function displayFromObject(d) {
-  const fromDisplay = d.display?.data && typeof d.display.data === 'object'
-    ? { ...d.display.data }
-    : {};
-  const fields = d.content?.dataType === 'moveObject' && d.content.fields
-    ? d.content.fields
-    : {};
-  const name = fromDisplay.name || fields.name || fields.title || null;
-  const image_url = fromDisplay.image_url || fromDisplay.imageUrl
-    || fields.image_url || fields.imageUrl || fields.url || null;
-  const description = fromDisplay.description || fields.description || fields.rarity || null;
-  const out = { ...fromDisplay };
-  if (name) out.name = String(name);
-  if (image_url) out.image_url = String(image_url);
-  if (description && !out.description) out.description = String(description);
-  return Object.keys(out).length ? out : null;
+  return {
+    objects,
+    nextCursor: cursor && lastHasNext ? lastNextCursor : null,
+    truncated: !cursor && lastHasNext,
+  };
 }
 
 /** Letzte Transaktionen einer Adresse (gesendet + empfangen). */
@@ -182,34 +151,6 @@ export async function getActivity(network, address) {
   return items.slice(0, 15);
 }
 
-/** Chain-Status aus einer Tx-Antwort (nach waitForTransaction bevorzugt). */
-export function txStatusFromResponse(txResponse) {
-  return txResponse?.effects?.status?.status || 'unknown';
-}
-
-/** DB-Status für pay_requests aus dem Chain-Ergebnis.
- *  Mit Digest und ohne explizites failure → confirmed (Spiel/SDK freischalten).
- *  „unknown“ nach waitForTransaction ist oft Indexing-Lag, nicht gescheiterte Tx. */
-export function payRequestStatusFromChain(chainStatus, digest = null) {
-  if (chainStatus === 'failure') return 'failed';
-  if (chainStatus === 'success') return 'confirmed';
-  if (digest) return 'confirmed';
-  return 'pending';
-}
-
-async function waitForTxEffects(client, digest, initialResult) {
-  const waited = await client.waitForTransaction({
-    digest,
-    options: { showEffects: true },
-  });
-  return {
-    digest,
-    status: txStatusFromResponse(waited) !== 'unknown'
-      ? txStatusFromResponse(waited)
-      : txStatusFromResponse(initialResult),
-  };
-}
-
 async function executeTransfer(network, keypair, buildFn) {
   const client = getClient(network);
   const tx = new Transaction();
@@ -219,7 +160,8 @@ async function executeTransfer(network, keypair, buildFn) {
     transaction: tx,
     options: { showEffects: true },
   });
-  return waitForTxEffects(client, result.digest, result);
+  await client.waitForTransaction({ digest: result.digest });
+  return { digest: result.digest, status: result.effects?.status?.status || 'unknown' };
 }
 
 /** Sendet IOTA (amount in Nanos) an eine Adresse. */
@@ -241,10 +183,13 @@ export async function sendObject(network, userId, objectId, toAddress) {
   });
 }
 
-/** Erkennt "zu wenig Guthaben für Betrag + Gas" in SDK-/Node-Fehlermeldungen. */
-export function isInsufficientFundsError(err) {
-  const msg = String(err?.message || err || '');
-  return /no valid gas coins|insufficient(?:coin)?balance|insufficient gas|insufficient funds|gasbalancetoolow|balance of gas object .* is lower/i.test(msg);
+/** Ed25519-PersonalMessage (ilf.action.sign.v1) für ILF Owner-Auth. */
+export async function signOwnerPersonalMessage(userId, messageB64) {
+  const keypair = loadKeypair(userId);
+  if (!keypair) throw new Error('Kein Wallet für diesen Nutzer.');
+  const bytes = fromBase64(String(messageB64 || ''));
+  const { signature } = await keypair.signPersonalMessage(bytes);
+  return { signatureB64: signature };
 }
 
 /** Grobe Plausibilitätsprüfung einer IOTA-Adresse (0x + 64 Hex-Zeichen). */
@@ -257,39 +202,6 @@ export function isValidAddress(addr) {
 export function isSelfCustody(userId) {
   const row = getWalletByUser.get(userId);
   return !!(row && row.self_custody);
-}
-
-/**
- * Legt ein reines Self-Custody-Wallet an (PRF-first, kein Server-Schlüssel).
- * Der Client liefert Public Key, den PRF-verschlüsselten Seed und eine
- * Personal-Message-Signatur über walletSetupMessage(). Die Adresse wird
- * serverseitig aus dem Public Key abgeleitet – eine vom Client gemeldete Adresse
- * muss dazu passen. Ohne Besitznachweis könnte ein Nutzer sonst eine fremde
- * Adresse als "seine" registrieren (und z. B. per App-Login bestätigen lassen).
- */
-export async function initSelfCustodyWallet(userId, { address, publicKey, credentialId, wrapped, proofSignature }) {
-  if (config.custodialMode) {
-    throw new Error('initSelfCustodyWallet nur im Non-Custodial-Modus.');
-  }
-  if (getWalletByUser.get(userId)) throw new Error('Wallet existiert bereits.');
-  if (!publicKey || publicKey.length !== 32) throw new Error('Ungültiger Public Key.');
-  if (typeof wrapped !== 'string' || wrapped.length < 20) throw new Error('Ungültiger verschlüsselter Seed.');
-  const derived = addressFromEd25519PublicKey(publicKey);
-  if (address && String(address).toLowerCase() !== derived) {
-    throw new Error('Adresse passt nicht zum Public Key.');
-  }
-  const message = walletSetupMessage({ rpId: config.rpId, userId, address: derived });
-  const signer = await verifyAddressSignature(message, proofSignature, derived);
-  if (!signer || !signer.equals(Buffer.from(publicKey))) {
-    throw new Error('Besitznachweis für die Wallet-Adresse fehlt oder ist ungültig.');
-  }
-  // Erneut prüfen: zwischen den awaits könnte ein paralleler Request angelegt haben.
-  if (getWalletByUser.get(userId)) throw new Error('Wallet existiert bereits.');
-  insertWallet.run(userId, derived, Buffer.alloc(0), 'ed25519', now());
-  setWalletPublicKey.run(Buffer.from(publicKey), userId);
-  upsertSelfCustodyKey.run(userId, credentialId, wrapped, now());
-  setWalletSelfCustody.run(1, Buffer.alloc(0), userId);
-  return { address: derived };
 }
 
 /** Exportiert den 32-Byte-Seed (hex) – nur solange noch custodial. Damit kann der
@@ -329,16 +241,6 @@ export async function buildTransferBytes(network, sender, toAddress, amountNanos
   return toBase64(bytes);
 }
 
-/** Baut die zu signierenden Tx-Bytes für einen NFT-/Objekt-Transfer. */
-export async function buildObjectTransferBytes(network, sender, objectId, toAddress) {
-  const client = getClient(network);
-  const tx = new Transaction();
-  tx.setSender(sender);
-  tx.transferObjects([tx.object(objectId)], toAddress);
-  const bytes = await tx.build({ client });
-  return toBase64(bytes);
-}
-
 /** Führt eine extern (clientseitig) signierte Transaktion aus. */
 export async function submitSignedTransaction(network, txBytesB64, signatureB64) {
   const client = getClient(network);
@@ -347,7 +249,22 @@ export async function submitSignedTransaction(network, txBytesB64, signatureB64)
     signature: signatureB64,
     options: { showEffects: true },
   });
-  return waitForTxEffects(client, result.digest, result);
+  await client.waitForTransaction({ digest: result.digest });
+  return { digest: result.digest, status: result.effects?.status?.status || 'unknown' };
+}
+
+/** Führt vorbereitete Tx-Bytes mit dem custodial Wallet-Schlüssel aus (ILF Ei-Mint). */
+export async function executePreparedTransaction(network, userId, txBytesB64) {
+  const keypair = loadKeypair(userId);
+  if (!keypair) throw new Error('Kein Wallet für diesen Nutzer.');
+  const client = getClient(network);
+  const result = await client.signAndExecuteTransaction({
+    signer: keypair,
+    transaction: fromBase64(txBytesB64),
+    options: { showEffects: true, showObjectChanges: true },
+  });
+  await client.waitForTransaction({ digest: result.digest });
+  return { digest: result.digest, status: result.effects?.status?.status || 'unknown' };
 }
 
 /** Erzeugt ein frisches Ed25519-Wallet (für Projekt-Gas-Stationen). */
