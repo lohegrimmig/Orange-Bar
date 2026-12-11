@@ -6,6 +6,35 @@ Hilfen für Betreiber und eine Checkliste zusammen.
 
 ---
 
+## Für Nutzer (v1.2.5)
+
+Orange-Bar ist eine **Passkey-Wallet**: Dein Gerät bestätigt Zahlungen und sensible Schritte mit
+Gesicht, Fingerabdruck oder PIN — der Server speichert im Standard-Modus **keinen** Klartext-Seed.
+
+**Was in der aktuellen Version für dich gilt:**
+
+- **Keine Phishing-Weiterleitung über Zahlungs-Links:** Wenn ein Spiel dich mit `?pay=…&return=…`
+  zur Wallet schickt, leitet die App nur an **geprüfte** Rückkehr-Adressen weiter, nicht an beliebige
+  fremde Seiten.
+- **Schutz vor Einbettungs-Angriffen:** Security-Header (u. a. Content-Security-Policy, kein
+  Framen der Wallet in fremden Seiten) erschweren Clickjacking auf Bestätigungsdialoge.
+- **Self-Custody nur mit Passkey:** Umstellung auf „nur du hast den Schlüssel“ erfordert eine
+  frische Passkey-Bestätigung; eine gestohlene Browser-Session allein reicht nicht.
+- **Zahlungen aus Spielen:** Eine Zahlungsanfrage wird nur erfüllt, wenn die Transaktion genau
+  zu dieser Anfrage passt (seit v1.2.4).
+- **Wallet-Adresse:** Beim Anlegen wird nachgewiesen, dass du die Adresse wirklich beherrschst
+  (seit v1.2.4).
+- **Optional 2FA:** TOTP-Codes gelten pro Zeitfenster nur einmal (Replay-Schutz, v1.2.5).
+
+Die **Versionsnummer** siehst du in der App unter **Mehr** (Fußzeile) und unter
+`GET /api/health` bzw. `GET /api/config` auf dem Server (`version`). Installierte PWAs laden
+Frontend-Updates nach einem Neustart der App (Service-Worker-Cache wird mit jeder Version
+erhöht).
+
+Technische Details und Betreiber-Checkliste: ab Abschnitt 1 unten. Ältere Releases: [README.de.md](../README.de.md).
+
+---
+
 ## 1. Sicherheitsmodell in Kürze
 
 | Bereich | Mechanismus |
