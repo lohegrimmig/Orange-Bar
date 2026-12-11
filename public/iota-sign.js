@@ -19,42 +19,9 @@ ed.etc.sha512Async = async (...msgs) => {
   return new Uint8Array(await crypto.subtle.digest('SHA-512', buf));
 };
 
-// Intent: scope=TransactionData(0) | PersonalMessage(3), version=V0(0), appId=Iota(0)
-const INTENT_TX = new Uint8Array([0, 0, 0]);
-const INTENT_PERSONAL = new Uint8Array([3, 0, 0]);
+// Intent: scope=TransactionData(0), version=V0(0), appId=Iota(0)
+const INTENT = new Uint8Array([0, 0, 0]);
 const ED25519_FLAG = 0x00;
-
-function bcsUleb128(n) {
-  const out = [];
-  while (true) {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n) b |= 0x80;
-    out.push(b);
-    if (!n) break;
-  }
-  return new Uint8Array(out);
-}
-
-/** BCS `vector<u8>` — matches @iota/iota-sdk `bcs.byteVector().serialize(bytes)`. */
-function bcsByteVector(bytes) {
-  const len = bcsUleb128(bytes.length);
-  const out = new Uint8Array(len.length + bytes.length);
-  out.set(len, 0);
-  out.set(bytes, len.length);
-  return out;
-}
-
-function signDigestWithSeed(digest, secretSeed) {
-  return ed.signAsync(digest, secretSeed).then(async (signature) => {
-    const publicKey = await ed.getPublicKeyAsync(secretSeed);
-    const serialized = new Uint8Array(1 + signature.length + publicKey.length);
-    serialized[0] = ED25519_FLAG;
-    serialized.set(signature, 1);
-    serialized.set(publicKey, 1 + signature.length);
-    return toBase64(serialized);
-  });
-}
 
 function toBase64(bytes) {
   let s = '';
@@ -77,6 +44,11 @@ export async function addressFromSeed(secretSeed) {
   return '0x' + [...blake2b(pub, 32)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Ed25519-Public-Key (32 Byte) aus dem Seed. */
+export async function publicKeyFromSeed(secretSeed) {
+  return ed.getPublicKeyAsync(secretSeed);
+}
+
 /**
  * Signiert BCS-serialisierte Transaktions-Bytes mit einem 32-Byte-Ed25519-Seed.
  * @param {Uint8Array} txBytes  von @iota/iota-sdk gebaute TransactionData
@@ -84,22 +56,63 @@ export async function addressFromSeed(secretSeed) {
  * @returns {Promise<string>}  serialisierte Signatur (base64), wie vom SDK erzeugt
  */
 export async function signIotaTransactionBytes(txBytes, secretSeed) {
-  const intentMsg = new Uint8Array(INTENT_TX.length + txBytes.length);
-  intentMsg.set(INTENT_TX, 0);
-  intentMsg.set(txBytes, INTENT_TX.length);
-  const digest = blake2b(intentMsg, 32);
-  return signDigestWithSeed(digest, secretSeed);
+  const intentMsg = new Uint8Array(INTENT.length + txBytes.length);
+  intentMsg.set(INTENT, 0);
+  intentMsg.set(txBytes, INTENT.length);
+  const digest = blake2b(intentMsg, 32);           // BLAKE2b-256 des Intent-Messages
+  const signature = await ed.signAsync(digest, secretSeed); // Ed25519 über den 32-Byte-Digest
+  const publicKey = await ed.getPublicKeyAsync(secretSeed);
+
+  const serialized = new Uint8Array(1 + signature.length + publicKey.length);
+  serialized[0] = ED25519_FLAG;
+  serialized.set(signature, 1);
+  serialized.set(publicKey, 1 + signature.length);
+  return toBase64(serialized);
+}
+
+// Intent: scope=PersonalMessage(3), version=V0(0), appId=Iota(0)
+const PERSONAL_MESSAGE_INTENT = new Uint8Array([3, 0, 0]);
+
+/** BCS-Kodierung von vector<u8>: ULEB128-Länge || Bytes. */
+function bcsBytes(bytes) {
+  const len = [];
+  let n = bytes.length;
+  do {
+    let b = n & 0x7f;
+    n >>>= 7;
+    if (n) b |= 0x80;
+    len.push(b);
+  } while (n);
+  const out = new Uint8Array(len.length + bytes.length);
+  out.set(len, 0);
+  out.set(bytes, len.length);
+  return out;
 }
 
 /**
- * Signiert UTF-8 Owner-Auth (ilf.action.sign.v1) wie IOTA PersonalMessage.
- * @param {Uint8Array} messageBytes  Kanonischer UTF-8-Text
+ * Signiert eine Personal Message (z. B. Besitznachweis beim Wallet-Setup) –
+ * byte-identisch zu Ed25519Keypair.signPersonalMessage aus @iota/iota-sdk.
+ * @param {Uint8Array|string} message
+ * @param {Uint8Array} secretSeed  32-Byte-Ed25519-Seed
+ * @returns {Promise<string>}  serialisierte Signatur (base64)
  */
-export async function signIotaPersonalMessageBytes(messageBytes, secretSeed) {
-  const serialized = bcsByteVector(messageBytes);
-  const intentMsg = new Uint8Array(INTENT_PERSONAL.length + serialized.length);
-  intentMsg.set(INTENT_PERSONAL, 0);
-  intentMsg.set(serialized, INTENT_PERSONAL.length);
+export async function signPersonalMessage(message, secretSeed) {
+  const msgBytes = typeof message === 'string' ? new TextEncoder().encode(message) : message;
+  const body = bcsBytes(msgBytes);
+  const intentMsg = new Uint8Array(PERSONAL_MESSAGE_INTENT.length + body.length);
+  intentMsg.set(PERSONAL_MESSAGE_INTENT, 0);
+  intentMsg.set(body, PERSONAL_MESSAGE_INTENT.length);
   const digest = blake2b(intentMsg, 32);
-  return signDigestWithSeed(digest, secretSeed);
+  const signature = await ed.signAsync(digest, secretSeed);
+  const publicKey = await ed.getPublicKeyAsync(secretSeed);
+  const serialized = new Uint8Array(1 + signature.length + publicKey.length);
+  serialized[0] = ED25519_FLAG;
+  serialized.set(signature, 1);
+  serialized.set(publicKey, 1 + signature.length);
+  return toBase64(serialized);
+}
+
+/** Muss exakt server/proof.js → walletSetupMessage entsprechen. */
+export function walletSetupMessage({ rpId, userId, address }) {
+  return `Orange-Bar wallet setup\nrp:${rpId}\nuser:${userId}\naddress:${String(address).toLowerCase()}`;
 }
