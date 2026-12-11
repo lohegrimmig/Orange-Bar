@@ -1,9 +1,8 @@
 // In ILF-Fork: server/routes/ilf.js — shop-link/complete ersetzen/mergen.
 import {
   resolveShopLink,
-  buildShopLinkRedirect,
+  buildAppLoginRedirect,
   fetchMintlyWalletChallenge,
-  mintlyLoginSecretFromEnv,
   parseIlfReturnUrl,
 } from '../lib/mintlyShopLink.js';
 
@@ -20,6 +19,7 @@ import {
     // … bisheriger ILF fetch wie in eurem ilf.js
   }
   const exp = Math.floor(Date.now() / 1000) + 120;
-  const redirect = buildShopLinkRedirect(link.returnHref, address, nonce, exp, mintlyLoginSecretFromEnv());
+  // v2 (eigenes Secret pro App + Audience) bzw. übergangsweise v1:
+  const redirect = buildAppLoginRedirect(link.returnHref, { address, nonce, exp });
   res.json({ redirect, address });
 // });

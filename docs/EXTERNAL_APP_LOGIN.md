@@ -58,7 +58,10 @@ Der Server ruft `POST {appApiBase}/auth/wallet/challenge` mit `{ "address": "0x�
 
 `POST /api/auth/external/login/confirm` mit WebAuthn-`response`. Antwort enthält `redirect` mit `ob_login`, `ob_address`, `ob_nonce`, `ob_attest`/`ob_exp` (Non-Custodial) oder `ob_signature` (Custodial).
 
-HMAC-Payload (Non-Custodial): `<address lower case>:<nonce>:<exp unix>` — wie in `server/routes/external.js`.
+HMAC-Payload (Non-Custodial) – zwei Versionen, siehe Abschnitt 4a:
+
+- **v2** (App steht in `ORANGE_APP_LOGIN_SECRETS`): `orange-bar-app-login-v2\n<app-origin>\n<address lower case>\n<nonce>\n<exp unix>` mit dem Secret dieser App; zusätzlich `ob_attest_v=2` und `ob_aud=<app-origin>`.
+- **v1** (Übergang): `<address lower case>:<nonce>:<exp unix>` mit dem gemeinsamen `ORANGE_MINTLY_LOGIN_SECRET`.
 
 **Was die Attestation garantiert (seit v1.2.4):** Orange-Bar bestätigt nur Adressen, deren
 Besitz beim Wallet-Setup per Signatur nachgewiesen wurde – der Server leitet die Adresse
@@ -90,6 +93,59 @@ kritisch sehen.
 
 ---
 
+## 4a. Eigenes Secret pro App (v2, seit v1.2.5)
+
+**Problem mit v1:** Alle Apps teilen dasselbe `ORANGE_MINTLY_LOGIN_SECRET`, und die
+Attestation sagt nicht, für welche App sie gilt. Wer das Secret von **einer** App erbeutet
+(Backup, Log, kompromittierter Server), kann sich bei **allen** Apps als beliebige Adresse
+anmelden. Außerdem lässt sich eine Attestation für App A innerhalb von 120 s bei App B
+einlösen, falls B die Nonce nicht streng prüft.
+
+**v2:** Jede App bekommt ein eigenes Secret, und die Origin der Rückkehr-URL (`ob_aud`)
+steht im HMAC. Die Wallet wählt das Verfahren automatisch pro App: steht die Origin in
+`ORANGE_APP_LOGIN_SECRETS`, gibt es v2, sonst v1. Beim Start loggt der Server, welche
+vertrauten Apps noch v1 nutzen.
+
+Prüfen in der App: Referenz-Verifier für Node und Python in
+[`contrib/app-login-verify/`](../contrib/app-login-verify/). Die App muss dabei
+`ob_aud == eigene Origin` prüfen und die Nonce selbst verbrauchen.
+
+### Umstellung ohne Ausfall (App für App)
+
+1. Pro App ein neues Secret erzeugen: `openssl rand -hex 32`. Es muss sich vom
+   gemeinsamen Secret und von den anderen Apps unterscheiden.
+2. **App zuerst:** v2-Prüfung mit dem neuen Secret einbauen und v1 mit dem alten Secret
+   vorerst weiter annehmen (`secretV2` + `secretV1` im Verifier). Deployen.
+3. **Dann die Wallet:** `origin=secret` in `ORANGE_APP_LOGIN_SECRETS` ergänzen und neu
+   starten. Ab jetzt bekommt diese App v2. (Wallets mit ILF-Bridge brauchen zusätzlich das
+   aktuelle `contrib/ilf-mintly-bridge/ilf.js`.)
+4. Login testen, dann in der App die v1-Annahme entfernen (`secretV1` weglassen).
+5. Wenn alle Apps umgestellt sind: `ORANGE_APP_LOGIN_LEGACY=0` auf der Wallet setzen,
+   `ORANGE_MINTLY_LOGIN_SECRET` überall löschen. Apps ohne eigenes Secret bekommen dann
+   eine Fehlermeldung statt einer v1-Attestation.
+
+Die Reihenfolge ist wichtig: Stellt die Wallet zuerst um, lehnt eine App, die nur v1
+kennt, die Logins ab.
+
+---
+
+## 4b. Login-Parameter im Fragment (seit v1.2.5, opt-in pro App)
+
+In der Query (`?ob_attest=…`) landet die Attestation in Server- und Proxy-Logs der App, in
+der Browser-History und ggf. im `Referer`. Im Fragment (`#ob_attest=…`) nicht: Browser
+senden das Fragment nie an einen Server.
+
+- Wallet: App-Origin in `ORANGE_APP_LOGIN_FRAGMENT` eintragen (kommagetrennt). Gilt für
+  `/api/auth/external` und die ILF-Bridge, für Login, Custodial-Signatur und Payout.
+- App: Parameter im Frontend aus `location.hash` lesen, sofort mit
+  `history.replaceState` entfernen und per POST ans Backend geben. Helfer:
+  `orangeBarParamsFromUrl(href)` (Node) bzw. `params_from_url(url)` (Python) in
+  `contrib/app-login-verify/` lesen Query **und** Fragment – dieselbe App funktioniert also
+  vor und nach der Umstellung.
+- Reihenfolge wie bei v2: erst die App, dann die Wallet. Schritt-für-Schritt: `docs/SECURITY.md`, 3.1.
+
+---
+
 ## 5. Frontend-Tipp (SPA)
 
 Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL erst nach Confirm bereinigen.
@@ -101,7 +157,10 @@ Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL e
 | Variable | Wo |
 |----------|-----|
 | `ORANGE_TRUSTED_APPS` | Orange-Bar-Server |
-| `ORANGE_MINTLY_LOGIN_SECRET` | Orange-Bar + App-Backend (Pflicht, ≥ 32 Zeichen, ≠ Master-Key) |
+| `ORANGE_MINTLY_LOGIN_SECRET` | Orange-Bar + App-Backend (v1, gemeinsam; ≥ 32 Zeichen, ≠ Master-Key) – auslaufend |
+| `ORANGE_APP_LOGIN_SECRETS` | Orange-Bar: `origin=secret,…`; jede App kennt nur ihr eigenes Secret (v2) |
+| `ORANGE_APP_LOGIN_LEGACY` | Orange-Bar: `0` = kein v1 mehr (Standard `1`) |
+| `ORANGE_APP_LOGIN_FRAGMENT` | Orange-Bar: Apps, die die `ob_*`-Parameter im Fragment bekommen (4b) |
 | `ORANGE_RP_ID` / `ORANGE_ORIGINS` | WebAuthn |
 
 ---
@@ -116,4 +175,5 @@ Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL e
 
 - `docs/DEPLOY_MINTLY.de.md`
 - `contrib/ilf-mintly-bridge/`
+- `contrib/app-login-verify/` (Referenz-Verifier Node/Python)
 - Beispiel-App: [IOTA Event Bridge](https://github.com/lohegrimmig/iotabridge)

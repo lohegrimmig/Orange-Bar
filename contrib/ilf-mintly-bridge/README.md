@@ -16,7 +16,7 @@ Fertige Fork-Datei: **`ilf.js`** in diesem Ordner → nach `server/routes/ilf.js
 
 - ILF-`app.js` und `ilf.js` zusammen deployen.
 - **`main`-`app.js` nicht blind über einen ILF-Build legen** (schwarzer Bildschirm / falscher Flow).
-- `ORANGE_TRUSTED_APPS` + `ORANGE_MINTLY_LOGIN_SECRET` setzen.
+- `ORANGE_TRUSTED_APPS` + `ORANGE_MINTLY_LOGIN_SECRET` setzen; ab v1.2.5 pro App ein eigenes Secret in `ORANGE_APP_LOGIN_SECRETS` (v2). `ilf.js` muss zusammen mit `server/lib/mintlyShopLink.js` deployt werden.
 
 ## Smoke-Test
 

@@ -12,6 +12,36 @@
 
 ---
 
+## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect, trust proxy, security headers, hardening
+
+**In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
+
+- New: `ORANGE_APP_LOGIN_SECRETS=https://app-a=secret,https://app-b=secret`. Apps listed there get v2 (`ob_attest_v=2`, `ob_aud`); all others keep getting v1 with `ORANGE_MINTLY_LOGIN_SECRET`, so nothing breaks on update.
+- New: `ORANGE_APP_LOGIN_LEGACY=0` disables v1 once every app is migrated.
+- At startup the server logs which trusted apps still use the shared secret.
+- Reference verifiers for app backends (Node and Python, no dependencies): [contrib/app-login-verify/](contrib/app-login-verify/).
+- ILF bridge (`contrib/ilf-mintly-bridge/ilf.js`) uses the same logic – deploy it together with the server.
+- **Admin bootstrap:** the first registered user no longer becomes admin automatically. Admins come only from `npm run admin -- grant <username|user-id>` on the server (`list`, `revoke`) or from `ORANGE_ADMIN_USERS`, preferably with user IDs. Admin status is evaluated at runtime, so removing an entry from the env revokes it. The server warns at startup about usernames in `ORANGE_ADMIN_USERS` that are not registered yet, because whoever registers such a name first would become admin. Existing flags are kept – check them with `npm run admin -- list`. (The flag currently unlocks no server function; the fix closes a latent gap before new admin features inherit it.)
+- **No more open redirect:** `?pay=…&return=…` and `?verify=…&return=…` used to accept any target – the wallet domain could be abused for phishing redirects, even without a click for requests that were already closed. The server now checks `return` (`GET /api/pay/request/:id?return=…` returns `returnUrl` or `returnRejected`), and the app only redirects to that checked URL. Allowed: the wallet's own origins, `ORANGE_TRUSTED_APPS`, and the allowed origins of the request's project. **Games using redirect mode** without a project or with an empty origin list must set their origin there; otherwise the user stays in the wallet (popup mode is unaffected). Service worker cache v18.
+- **Rate limit behind a reverse proxy:** Express now uses `trust proxy` with a safe default – `X-Forwarded-For` is only honoured when the direct peer is local (loopback, private network, Docker), so nginx/Caddy on the same host work without configuration and a client that reaches Node directly cannot fake its IP. Previously all users behind the proxy shared one rate limit, and a single bot could block login and registration for everyone. Override with `ORANGE_TRUST_PROXY` (`0`, hop count, or IP/CIDR list); IPv6 clients are limited per /64; the server warns once if a proxy header arrives but is not trusted. New `ORANGE_BIND_HOST` (e.g. `127.0.0.1`) keeps Node reachable only through the proxy.
+- **Security headers:** CSP with `script-src 'self'` (no inline JS; the demo script moved to `/demo/game.js`), `frame-ancestors 'none'` and `X-Frame-Options: DENY` against clickjacking, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS over HTTPS (`ORANGE_HSTS`, default 180 days, `0` = off) and `Cache-Control: no-store` for `/api`. No COOP (popup mode needs `window.opener`) and no CORP (games embed the SDK). Error messages and server values written via `innerHTML` are now escaped as well.
+- **Enabling self-custody requires the passkey:** `/api/wallet/custody/enable` (deletes the server key) needs a one-time ticket from the passkey-confirmed seed export, bound to user and passkey, valid 5 minutes. A stolen session alone can no longer brick a wallet. The app also checks that the encrypted seed can be decrypted again before the irreversible step.
+- **Dependencies:** `npm audit` 0 (was: `proxy-addr` critical – IP spoofing that would have affected `trust proxy`, `body-parser` and `qs` DoS); `qs` pinned via `overrides`. App API calls time out after 10 s.
+- **More hardening:** TOTP codes are accepted exactly once (replay protection; the setup secret is stored encrypted too). `/login/options` no longer reveals whether a username exists. Rejecting pay/verify requests requires a session. The master key is never auto-generated in production (`NODE_ENV=production` / `ORANGE_REQUIRE_MASTER_KEY=1`) or over existing encrypted data, and a stored key fingerprint stops the server on a wrong key. New `npm run rotate-master-key`. Deploy workflow: pinned SSH host key (`DEPLOY_KNOWN_HOSTS`, required), DB backup and automatic rollback. Opt-in `ORANGE_APP_LOGIN_FRAGMENT` delivers login parameters in the URL fragment instead of the query. Still open, with step-by-step guidance in [docs/SECURITY.md](docs/SECURITY.md): switching apps to fragment mode, porting client fixes into the ILF fork, a shared passkey helper.
+- Tests: 166 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`, +7 in `tests/trust-proxy.test.js`, +4 in `tests/security-headers.test.js`, +6 in `tests/custody-enable.test.js`, +7 in `tests/hardening.test.js`, +6 in `tests/key-rotation.test.js`, +3 fragment-mode tests); E2E 39/39 in both modes.
+
+**Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
+
+### Upgrade notes for v1.2.5
+
+1. **ILF fork (wallet.mintlylab.com):** server fixes only apply once the files are taken over; client fixes (open redirect, custody ticket, CSP-compatible HTML) must also go into the fork's `app.js` – otherwise enabling self-custody fails there and the open redirect stays open. Checklist: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
+2. **Master key:** with `NODE_ENV=production` the server no longer starts without `ORANGE_MASTER_KEY` *and* without `data/master.key`. With `data/master.key` it starts but warns – move the key into a secret (SECURITY.md 4.3). The first start stores a key fingerprint; a wrong key later stops the start.
+3. **Deploy workflow:** requires the new secret `DEPLOY_KNOWN_HOSTS` (SECURITY.md 4.2); recommended `DEPLOY_DB_PATH` for backups.
+4. **Games in redirect mode** must have their origin in the project's allowed origins or `ORANGE_TRUSTED_APPS`.
+5. **Reverse proxy:** must append `X-Forwarded-For`; must not override the app's security headers.
+6. Check admins after the deploy: `npm run admin -- list`.
+7. Per-app login secrets and fragment mode are opt-in – migrate app by app (EXTERNAL_APP_LOGIN.md 4a/4b).
+
 ## v1.2.4 (December 2026) — Security fixes
 
 **In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable. Security model, details and the review findings that are still open: **[docs/SECURITY.md](docs/SECURITY.md)** (German, with English summary).
@@ -435,7 +465,14 @@ The SDK creates a payment request via `POST /api/pay/request` and returns the re
 In redirect mode, call `await ob.checkReturn()` when the game page loads — it reads the
 result from the URL, fetches the final status, and cleans up the URL. Payment requests
 can also be **declined** in Orange-Bar; in redirect mode the user then returns with
-`ob_status=rejected`. A clickable demo (popup **and** redirect) lives at
+`ob_status=rejected`.
+
+**Return target must be allowlisted (since v1.2.5):** the wallet only redirects back to
+origins in the project's allowed origins (`projectId` + allowed origins set in the
+barkeeper area), in `ORANGE_TRUSTED_APPS`, or to the wallet itself. Any other `return`
+is ignored and the user stays in the wallet; popup mode (`postMessage`) is unaffected.
+
+A clickable demo (popup **and** redirect) lives at
 [`/demo/game.html`](public/demo/game.html).
 
 ```js
