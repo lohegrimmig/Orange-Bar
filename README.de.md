@@ -12,7 +12,7 @@
 
 ---
 
-## v1.2.5 (Dezember 2026) — Eigenes Login-Secret pro App
+## v1.2.5 (Dezember 2026) — Eigenes Login-Secret pro App, Admin-Bootstrap
 
 **Kurz:** Der externe App-Login (HMAC-Attestation im Non-Custodial-Modus) nutzte **ein** Secret für alle Apps, und die Attestation sagte nicht, für welche App sie gilt. Wer das Secret einer App erbeutete, konnte sich bei allen Apps als beliebige Adresse anmelden. v1.2.5 bringt **Login v2**: Jede App hat ein eigenes Secret, und die App-Origin (Audience) steht im HMAC.
 
@@ -21,7 +21,8 @@
 - Beim Start loggt der Server, welche vertrauten Apps noch das gemeinsame Secret nutzen.
 - Referenz-Verifier für App-Backends (Node und Python, ohne Abhängigkeiten): [contrib/app-login-verify/](contrib/app-login-verify/).
 - ILF-Bridge (`contrib/ilf-mintly-bridge/ilf.js`) nutzt dieselbe Logik – zusammen mit dem Server deployen.
-- Tests: 120 Unit-Tests (+12 in `tests/app-login-v2.test.js`, inkl. Gegenprobe mit dem Python-Verifier); E2E 34/34 und 35/35.
+- **Admin-Bootstrap:** Der erste registrierte Nutzer wird nicht mehr automatisch Admin. Admins gibt es nur noch per `npm run admin -- grant <nutzername|user-id>` auf dem Server (`list`, `revoke`) oder über `ORANGE_ADMIN_USERS`, am besten mit User-IDs. Der Status wird zur Laufzeit ausgewertet; ein Eintrag aus der Env zu entfernen entzieht die Rechte. Beim Start warnt der Server vor Nutzernamen in `ORANGE_ADMIN_USERS`, die noch nicht registriert sind – wer so einen Namen zuerst wählt, würde Admin. Bestehende Flags bleiben erhalten, prüfen mit `npm run admin -- list`. (Das Flag schaltet derzeit keine Server-Funktion frei; der Fix schließt eine latente Lücke, bevor neue Admin-Funktionen sie erben.)
+- Tests: 126 Unit-Tests (+12 in `tests/app-login-v2.test.js`, inkl. Gegenprobe mit dem Python-Verifier, +6 in `tests/admin-bootstrap.test.js`); E2E 35/35 und 36/36.
 
 **Umstellung, App für App (Reihenfolge wichtig):** 1. App prüft v2 mit ihrem neuen Secret und nimmt v1 vorerst weiter an; 2. `origin=secret` auf der Wallet eintragen; 3. testen, dann v1 in der App entfernen; 4. wenn alle Apps umgestellt sind: `ORANGE_APP_LOGIN_LEGACY=0` und das gemeinsame Secret löschen. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (Abschnitt 4a).
 

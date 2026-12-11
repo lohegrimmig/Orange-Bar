@@ -12,7 +12,7 @@
 
 ---
 
-## v1.2.5 (December 2026) — Per-app login secrets
+## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap
 
 **In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
 
@@ -21,7 +21,8 @@
 - At startup the server logs which trusted apps still use the shared secret.
 - Reference verifiers for app backends (Node and Python, no dependencies): [contrib/app-login-verify/](contrib/app-login-verify/).
 - ILF bridge (`contrib/ilf-mintly-bridge/ilf.js`) uses the same logic – deploy it together with the server.
-- Tests: 120 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier); E2E 34/34 and 35/35.
+- **Admin bootstrap:** the first registered user no longer becomes admin automatically. Admins come only from `npm run admin -- grant <username|user-id>` on the server (`list`, `revoke`) or from `ORANGE_ADMIN_USERS`, preferably with user IDs. Admin status is evaluated at runtime, so removing an entry from the env revokes it. The server warns at startup about usernames in `ORANGE_ADMIN_USERS` that are not registered yet, because whoever registers such a name first would become admin. Existing flags are kept – check them with `npm run admin -- list`. (The flag currently unlocks no server function; the fix closes a latent gap before new admin features inherit it.)
+- Tests: 126 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`); E2E 35/35 and 36/36.
 
 **Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
 

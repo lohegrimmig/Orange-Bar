@@ -195,6 +195,12 @@ const ios = await newDevice(DEVICES.iphone);
     await shot(page, 'iphone-02-wallet-home');
   });
 
+  await check('Erster registrierter Nutzer wird NICHT automatisch Admin', async () => {
+    const me = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+    assert(me.user && me.user.username === 'admin-ios', `unerwartete /me-Antwort: ${JSON.stringify(me)}`);
+    assert(me.user.isAdmin === false, 'erster Nutzer ist Admin geworden');
+  });
+
   await check('Barkeeper: Projekt mit eigener Gas Station anlegen', async () => {
     await page.click('.nav-btn[data-goto="settings"]');
     await page.waitForSelector('#pane-settings:not(.hidden)');

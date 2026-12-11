@@ -10,7 +10,8 @@
     "postinstall": "node scripts/gen-icons.js",
     "test:e2e": "node tests/e2e/mobile.e2e.js",
     "test:e2e:nc": "node tests/e2e/mobile.e2e.js --non-custodial",
-    "mcp": "node mcp/orange-bar-mcp.js"
+    "mcp": "node mcp/orange-bar-mcp.js",
+    "admin": "node scripts/admin.mjs"
   },
   "repository": {
     "type": "git",

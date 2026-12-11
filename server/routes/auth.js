@@ -12,8 +12,9 @@ import {
 } from '@simplewebauthn/server';
 import { config } from '../config.js';
 import { canCreateBarkeeper } from '../barkeeper-access.js';
+import { isAdmin } from '../admin.js';
 import {
-  db, insertUser, getUserByName, getUserById, countUsers,
+  db, insertUser, getUserByName, getUserById,
   insertCredential, getCredentialById, getCredentialsByUser, updateCredentialCounter,
   countCredentialsByUser, deleteCredential, renameCredential,
   insertChallenge, getChallenge, deleteChallenge, now,
@@ -45,7 +46,7 @@ function publicUser(user) {
   return {
     id: user.id,
     username: user.username,
-    isAdmin: !!user.is_admin,
+    isAdmin: isAdmin(user),
     network: user.network || 'testnet',
     totpEnabled: !!user.totp_enabled,
   };
@@ -104,12 +105,11 @@ authRouter.post('/register/verify', async (req, res) => {
     return res.status(409).json({ error: 'Nutzername ist inzwischen vergeben.' });
   }
 
-  // Der allererste Nutzer der Instanz wird Admin, ebenso Namen aus ORANGE_ADMIN_USERS.
-  const isAdmin = countUsers.get().n === 0 || config.adminUsers.includes(username) ? 1 : 0;
-
+  // Niemand wird bei der Registrierung Admin (auch nicht der erste Nutzer) –
+  // Admin-Rechte nur per `npm run admin` auf dem Server oder ORANGE_ADMIN_USERS (server/admin.js).
   const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
   const userId = row.user_id;
-  insertUser.run(userId, username, username, now(), isAdmin);
+  insertUser.run(userId, username, username, now(), 0);
   insertCredential.run(
     credential.id,
     userId,

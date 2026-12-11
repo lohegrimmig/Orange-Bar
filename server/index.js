@@ -20,6 +20,7 @@ import { legalRouter } from './routes/legal.js';
 import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
+import { adminStatus } from './admin.js';
 import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -139,6 +140,15 @@ function logAppLoginStatus(trustedOrigins) {
   }
 }
 
+function logAdminStatus() {
+  const { admins, unclaimedNames, unknownIds } = adminStatus();
+  console.log(`[orange-bar] Admins: ${admins.length ? admins.map((a) => a.username).join(', ') : 'keine (npm run admin -- grant <nutzer>)'}`);
+  for (const n of unclaimedNames) {
+    console.warn(`[orange-bar] ⚠️  ORANGE_ADMIN_USERS: "${n}" ist noch nicht registriert – wer den Namen zuerst wählt, wird Admin. Selbst registrieren oder User-ID eintragen.`);
+  }
+  for (const id of unknownIds) console.warn(`[orange-bar] ⚠️  ORANGE_ADMIN_USERS: User-ID ${id} existiert nicht.`);
+}
+
 app.listen(config.port, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
@@ -163,6 +173,7 @@ app.listen(config.port, () => {
     // Upstream-Apps (ORANGE_TRUSTED_APPS) + ILF-Engines (ORANGE_ILF_ENGINE_ORIGINS)
     logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
   }
+  logAdminStatus();
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);
   if (local) {
