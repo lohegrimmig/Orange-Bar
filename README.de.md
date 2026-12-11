@@ -4,6 +4,25 @@
 
 *(English version: [README.md](README.md) · Die App-Oberfläche startet auf Englisch und gibt es in 16 Sprachen.)*
 
+## Sicherheit – aktuelle Version **v1.2.5** (Dezember 2026)
+
+Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
+deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
+
+| Thema | Was du davon hast |
+|--------|-------------------|
+| **Anmeldung** | WebAuthn/Passkey; optional Zwei-Faktor (TOTP) |
+| **Dein Geld (Standard)** | Non-Custodial: Schlüssel material bleibt beim Passkey; Server sieht nur verschlüsselte Daten |
+| **Spiele & Zahlungslinks** | Kein Weiterleiten auf beliebige Phishing-URLs bei `?pay`/`?verify` (v1.2.5) |
+| **Bestätigungsdialogs** | Schutz vor Einbetten/Fremd-Frames (Security-Header, v1.2.5) |
+| **Self-Custody** | Aktivierung nur nach Passkey-Bestätigung (v1.2.5) |
+| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (166 Unit-, 39 E2E-Checks pro Modus) |
+
+**Mehr in verständlicher Sprache:** [docs/SECURITY.md – Für Nutzer](docs/SECURITY.md#für-nutzer-v125) ·
+**Technik & Betrieb:** [docs/SECURITY.md](docs/SECURITY.md) gesamt.
+
+In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr** (und auf dem Server in `/api/health`).
+
 ---
 
 ---

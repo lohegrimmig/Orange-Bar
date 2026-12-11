@@ -202,19 +202,31 @@ async function loadAppConfig() {
     state.rpId = cfg.rpId || null;
     applyModeUi();
     applyBarkeeperUi();
+    renderLegalFooters();
   } catch { /* Offline/Startup */ }
 }
 
+let cachedLegalFooter = null;
+
+const SECURITY_DOC_URL = 'https://github.com/lohegrimmig/Orange-Bar/blob/main/docs/SECURITY.md#f%C3%BCr-nutzer-v125';
+
 function renderLegalFooters(legal) {
-  const links = legal?.links || {
+  if (legal !== undefined) cachedLegalFooter = legal;
+  const src = legal ?? cachedLegalFooter;
+  const links = src?.links || {
     impressum: '/legal/impressum',
     privacy: '/legal/datenschutz',
     terms: '/legal/agb',
   };
-  const op = legal?.configured && legal.operatorName
-    ? `<span class="legal-op">${escHtml(legal.operatorName)}</span> · `
+  const op = src?.configured && src.operatorName
+    ? `<span class="legal-op">${escHtml(src.operatorName)}</span> · `
     : '';
-  const html = `${op}<a href="${links.impressum}">${t('legal.impressum')}</a> · `
+  const ver = state.version
+    ? `<span class="legal-ver">v${escHtml(state.version)}</span> · `
+    : '';
+  const html = `${op}${ver}`
+    + `<a href="${SECURITY_DOC_URL}" target="_blank" rel="noopener noreferrer">${t('legal.security')}</a> · `
+    + `<a href="${links.impressum}">${t('legal.impressum')}</a> · `
     + `<a href="${links.privacy}">${t('legal.privacy')}</a> · `
     + `<a href="${links.terms}">${t('legal.terms')}</a>`;
   for (const id of ['#legal-footer-auth', '#legal-footer-settings']) {
