@@ -300,10 +300,12 @@ const ios = await newDevice(DEVICES.iphone);
       { timeout: 30000 }
     );
     const msg = await page.textContent('#send-msg');
-    // Ohne Internet endet der Flow mit Netzwerkfehler NACH erfolgreicher
-    // Passkey-Prüfung; mit Internet mit dem Erfolgstext.
+    // Ohne Internet endet der Flow mit Netzwerkfehler; mit Internet und leerem
+    // Test-Wallet mit "zu wenig Guthaben" (Non-Custodial: schon beim Bauen der Tx),
+    // mit Guthaben mit dem Erfolgstext.
     assert(
-      msg.includes(t('send.sentDigest')) || /fehlgeschlagen|failed|Guthaben|balance/i.test(msg),
+      msg.includes(t('send.sentDigest')) || msg.includes(t('send.insufficient'))
+        || /fehlgeschlagen|failed|Guthaben|balance/i.test(msg),
       `Unerwartet: ${msg}`
     );
   });

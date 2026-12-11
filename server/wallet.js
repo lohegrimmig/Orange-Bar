@@ -241,6 +241,12 @@ export async function sendObject(network, userId, objectId, toAddress) {
   });
 }
 
+/** Erkennt "zu wenig Guthaben für Betrag + Gas" in SDK-/Node-Fehlermeldungen. */
+export function isInsufficientFundsError(err) {
+  const msg = String(err?.message || err || '');
+  return /no valid gas coins|insufficient(?:coin)?balance|insufficient gas|insufficient funds|gasbalancetoolow|balance of gas object .* is lower/i.test(msg);
+}
+
 /** Grobe Plausibilitätsprüfung einer IOTA-Adresse (0x + 64 Hex-Zeichen). */
 export function isValidAddress(addr) {
   return typeof addr === 'string' && /^0x[0-9a-fA-F]{64}$/.test(addr);

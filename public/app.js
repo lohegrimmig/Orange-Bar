@@ -19,6 +19,13 @@ const show = (el, on = true) => el?.classList.toggle('hidden', !on);
 
 const NANOS = 1_000_000_000n;
 
+/** Nutzerfreundliche, übersetzte Meldung für Sendefehler. */
+function sendErrorMessage(err) {
+  if (err?.name === 'NotAllowedError') return t('send.confirmCancelled');
+  if (err?.code === 'insufficient-balance') return t('send.insufficient');
+  return err?.message || String(err);
+}
+
 async function api(path, body, method, signal) {
   const res = await fetch(obUrl(path), {
     method: method || (body !== undefined ? 'POST' : 'GET'),
@@ -28,7 +35,11 @@ async function api(path, body, method, signal) {
     signal,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Fehler ${res.status}`);
+    if (data.code) err.code = data.code; // maschinenlesbar, z. B. für übersetzte Meldungen
+    throw err;
+  }
   return data;
 }
 
@@ -586,7 +597,7 @@ async function sendIota() {
     toast(t('send.txConfirmed'));
     refreshHome();
   } catch (err) {
-    setMsg(msgEl, err.name === 'NotAllowedError' ? t('send.confirmCancelled') : err.message);
+    setMsg(msgEl, sendErrorMessage(err));
   }
 }
 
@@ -1083,7 +1094,7 @@ async function sendNft() {
     show($('#nft-send-form'), false);
     loadNfts();
   } catch (err) {
-    setMsg(msgEl, err.name === 'NotAllowedError' ? t('send.confirmCancelled') : err.message);
+    setMsg(msgEl, sendErrorMessage(err));
   }
 }
 

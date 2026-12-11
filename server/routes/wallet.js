@@ -20,7 +20,7 @@ import {
   sendIota, sendObject, isValidAddress, NANOS_PER_IOTA,
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
   buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
-  initSelfCustodyWallet, payRequestStatusFromChain,
+  initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
 } from '../wallet.js';
 import { requireAuth } from '../session.js';
 import { policyCheck } from '../identity/policy.js';
@@ -219,6 +219,7 @@ walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
     }
     res.json({ ok: true, ...result, tx });
   } catch (err) {
+    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion fehlgeschlagen: ${err.message}` });
   }
 });
@@ -338,6 +339,12 @@ walletRouter.post('/custody/enroll', (req, res) => {
 });
 
 // Legacy-Konto aus der Custodial-Zeit: kann erst nach der Migration selbst signieren.
+// Leeres/zu kleines Wallet: verständliche Meldung + Code statt roher SDK-Text.
+const insufficientFunds = (res) => res.status(400).json({
+  error: 'Nicht genug Guthaben für Betrag und Gas (Transaktionsgebühr).',
+  code: 'insufficient-balance',
+});
+
 const notSelfCustody = (res) => res.status(400).json({
   error: 'Kein Self-Custody-Wallet – dieses Konto stammt noch aus dem Custodial-Modus. Bitte unter Mehr → Sicherheit auf Self-Custody umstellen.',
   code: 'not-self-custody',
@@ -402,6 +409,7 @@ walletRouter.post('/tx/build', async (req, res) => {
       tx: { kind: 'iota', to, amountNanos: amount.toString(), network, ...txMeta },
     });
   } catch (err) {
+    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion konnte nicht gebaut werden: ${err.message}` });
   }
 });

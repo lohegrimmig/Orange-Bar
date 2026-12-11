@@ -73,3 +73,10 @@ test('displayFromObject nutzt Display oder Move-Felder (Mintly ForgeCard)', () =
   assert.equal(mintly.image_url, 'https://mintlylab.com/x.png');
   assert.equal(mintly.description, 'common');
 });
+test('isInsufficientFundsError erkennt leere Wallets (SDK-/Node-Meldungen)', async () => {
+  const { isInsufficientFundsError } = await import('../server/wallet.js');
+  assert.equal(isInsufficientFundsError(new Error('No valid gas coins found for the transaction.')), true);
+  assert.equal(isInsufficientFundsError(new Error('InsufficientCoinBalance in command 0')), true);
+  assert.equal(isInsufficientFundsError(new Error('fetch failed')), false);
+  assert.equal(isInsufficientFundsError(new Error('Invalid signature')), false);
+});
