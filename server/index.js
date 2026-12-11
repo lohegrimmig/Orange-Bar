@@ -1,30 +1,29 @@
 // Orange-Bar Server: statische PWA + JSON-API.
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { config } from './config.js';
 import { sessionMiddleware } from './session.js';
 import { rateLimit } from './ratelimit.js';
 import { authRouter } from './routes/auth.js';
-import { externalRouter } from './routes/external.js';
 import { walletRouter } from './routes/wallet.js';
 import { payRouter } from './routes/pay.js';
-import { agentRouter } from './routes/agent.js';
 import { twoFactorRouter } from './routes/twofactor.js';
 import { pushRouter } from './routes/push.js';
 import { projectsRouter } from './routes/projects.js';
 import { identityRouter, verifyRouter } from './routes/identity.js';
-import { facilitatorRouter } from './routes/facilitator.js';
-import { legalRouter } from './routes/legal.js';
-import { loadLegalConfig } from './legal.js';
+import { ilfRouter } from './routes/ilf.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
-import { mintlyLoginSecretFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by');
+
+const BASE = config.httpBase || '';
+const p = (suffix) => (BASE ? `${BASE}${suffix}` : suffix);
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
@@ -44,108 +43,64 @@ const gameCors = (req, res, next) => {
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 };
-// Agent-API: Cross-Origin + Bearer (kein Cookie). Authorization-Header erlaubt.
-const agentCors = (req, res, next) => {
-  const origin = req.get('origin');
-  if (origin) {
-    res.set('Access-Control-Allow-Origin', origin);
-    res.set('Vary', 'Origin');
-    res.set('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  }
-  if (req.method === 'OPTIONS') return res.sendStatus(204);
-  next();
-};
-app.use('/api/pay', gameCors);
-app.use('/api/projects', gameCors);
-app.use('/api/verify', gameCors);
-app.use('/api/agent', agentCors);
-// Facilitator: fremde Merchants/Resource-Server rufen /verify und /settle auf;
-// die Demo-Route wird direkt von Agenten (ohne Cookie) aufgerufen.
-app.use('/api/facilitator', gameCors);
+app.use(p('/api/pay'), gameCors);
+app.use(p('/api/projects'), gameCors);
+app.use(p('/api/verify'), gameCors);
 
-// Brute-Force-Schutz gezielt auf die sensiblen POST-Endpunkte (Login/Register).
-// Bewusst NICHT auf GET /me & Co., die legitim häufig gepollt werden.
-app.use('/api/auth/login', rateLimit({ windowMs: 60_000, max: 30 }));
-app.use('/api/auth/register', rateLimit({ windowMs: 60_000, max: 30 }));
-app.use('/api/auth', authRouter);
-app.use('/api/auth/external', externalRouter);
-app.use('/api/2fa', rateLimit({ windowMs: 60_000, max: 15 }), twoFactorRouter);
-app.use('/api/wallet', walletRouter);
-app.use('/api/push', pushRouter);
-app.use('/api/projects', projectsRouter);
-app.use('/api/pay', payRouter);
-app.use('/api/agent', agentRouter);
-app.use('/api/identity', identityRouter);
-app.use('/api/verify', verifyRouter);
-app.use('/api/facilitator', facilitatorRouter);
-app.use(legalRouter);
+app.use(p('/api/auth/login'), rateLimit({ windowMs: 60_000, max: 30 }));
+app.use(p('/api/auth/register'), rateLimit({ windowMs: 60_000, max: 30 }));
+app.use(p('/api/auth'), authRouter);
+app.use(p('/api/2fa'), rateLimit({ windowMs: 60_000, max: 15 }), twoFactorRouter);
+app.use(p('/api/wallet'), walletRouter);
+app.use(p('/api/push'), pushRouter);
+app.use(p('/api/projects'), projectsRouter);
+app.use(p('/api/pay'), payRouter);
+app.use(p('/api/identity'), identityRouter);
+app.use(p('/api/verify'), verifyRouter);
+app.use(p('/api/ilf'), ilfRouter);
 
-app.get('/api/health', (_req, res) => {
+app.get(p('/api/health'), (_req, res) => {
   res.json({
     ok: true,
-    version: config.version,
     rpId: config.rpId,
     networks: config.iotaNetworks,
     defaultNetwork: config.iotaNetwork,
-    walletMode: config.walletMode,
-    custodialMode: config.custodialMode,
+    httpBase: BASE || null,
   });
 });
 
-app.get('/api/config', (_req, res) => {
-  res.json({
-    walletMode: config.walletMode,
-    custodialMode: config.custodialMode,
-    version: config.version,
-    rpName: config.rpName,
-    rpId: config.rpId,
-    networks: config.iotaNetworks,
-    barkeeperMode: config.barkeeperMode,
-  });
-});
+const publicDir = join(__dirname, '..', 'public');
+const indexTemplate = readFileSync(join(publicDir, 'index.html'), 'utf8');
 
-app.use(express.static(join(__dirname, '..', 'public')));
+function serveIndex(_req, res) {
+  const html = indexTemplate.replace(/__ORANGE_BAR_HTTP_BASE__/g, BASE);
+  res.type('html').send(html);
+}
+
+if (BASE) {
+  app.get(BASE, serveIndex);
+  app.get(`${BASE}/`, serveIndex);
+} else {
+  app.get('/', serveIndex);
+}
+
+app.use(BASE || '/', express.static(publicDir, { index: false }));
 
 setInterval(cleanupExpired, 60_000).unref();
 
-// Guthaben-Beobachter für Eingang-Benachrichtigungen (deaktivierbar für Tests).
 if (process.env.ORANGE_DISABLE_WATCHER !== '1') {
   startBalanceWatcher(Number(process.env.ORANGE_WATCH_INTERVAL_MS || 30_000));
 }
 
 app.listen(config.port, () => {
   const local = config.rpId === 'localhost';
-  const legal = loadLegalConfig();
   console.log(`[orange-bar] Server hört auf Port ${config.port}`);
-  console.log(`[orange-bar] Version ${config.version} | Wallet-Modus: ${config.walletMode}`);
-  if (!legal.configured && !local) {
-    console.warn('[orange-bar] ⚠️  Rechtstexte nicht konfiguriert (ORANGE_LEGAL_NAME, E-Mail, Adresse).');
-    console.warn('[orange-bar] ⚠️  Impressum/Datenschutz zeigen Platzhalter – siehe docs/LEGAL.md');
-  } else if (!legal.configured) {
-    console.log('[orange-bar] Rechtstexte: Platzhalter (lokal ok) – für Produktion ORANGE_LEGAL_* setzen, siehe docs/LEGAL.md');
-  } else {
-    console.log(`[orange-bar] Rechtstexte: ${legal.displayName} (/legal/impressum)`);
-  }
-  if (config.custodialMode) {
-    console.warn('[orange-bar] ⚠️  CUSTODIAL-MODUS AKTIV (ORANGE_CUSTODIAL_MODE=1)');
-    console.warn('[orange-bar] ⚠️  Nutzer-Schlüssel liegen auf dem Server – MiCA-CASP-Pflicht in der EU möglich!');
-    console.warn('[orange-bar] ⚠️  Siehe docs/CUSTODIAL.md – Standard ist Non-Custodial ohne diese Variable.');
-  } else {
-    console.log('[orange-bar] Non-Custodial-Modus (Standard): Server signiert keine Nutzer-Transaktionen.');
-  }
-  if (!config.custodialMode && config.trustedAppOrigins.length) {
-    try {
-      mintlyLoginSecretFromEnv();
-    } catch (err) {
-      console.warn(`[orange-bar] ⚠️  Externer App-Login (HMAC) deaktiviert: ${err.message}`);
-    }
-  }
+  console.log(`[orange-bar] HTTP-Basis: ${BASE || '(root)'}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);
   if (local) {
     console.log('[orange-bar] Lokaler Entwicklungsmodus – erreichbar auf DIESEM Rechner unter');
-    console.log(`[orange-bar]   http://localhost:${config.port}`);
+    console.log(`[orange-bar]   http://localhost:${config.port}${BASE || ''}`);
     console.log('[orange-bar] Für echte Nutzer/Handys: HTTPS + eigene Domain, ORANGE_RP_ID & ORANGE_ORIGINS setzen.');
   }
 });
