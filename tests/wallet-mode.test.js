@@ -18,6 +18,8 @@ const {
   initSelfCustodyWallet, isSelfCustody, loadKeypair, getAddress,
 } = await freshImport('server/wallet.js');
 const { insertUser, insertCredential, now } = await freshImport('server/db.js');
+const { walletSetupMessage } = await freshImport('server/proof.js');
+const { Ed25519Keypair } = await import('@iota/iota-sdk/keypairs/ed25519');
 
 before(() => {
   insertUser.run('u-nc', 'noncust', 'noncust', now(), 0);
@@ -36,11 +38,16 @@ describe('wallet mode config', () => {
 });
 
 describe('non-custodial wallet init', () => {
-  test('initSelfCustodyWallet stores address without server key', () => {
-    const address = '0x' + 'ab'.repeat(32);
-    const pub = Buffer.alloc(32, 2);
-    initSelfCustodyWallet('u-nc', {
+  test('initSelfCustodyWallet stores address without server key', async () => {
+    const kp = new Ed25519Keypair();
+    const address = kp.getPublicKey().toIotaAddress();
+    const pub = Buffer.from(kp.getPublicKey().toRawBytes());
+    const { signature } = await kp.signPersonalMessage(
+      new TextEncoder().encode(walletSetupMessage({ rpId: config.rpId, userId: 'u-nc', address })),
+    );
+    await initSelfCustodyWallet('u-nc', {
       address, publicKey: pub, credentialId: 'cred-1', wrapped: 'dGVzdC13cmFwcGVkLXNlZWQ=',
+      proofSignature: signature,
     });
     assert.equal(getAddress('u-nc'), address);
     assert.equal(isSelfCustody('u-nc'), true);

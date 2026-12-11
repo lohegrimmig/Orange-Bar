@@ -127,15 +127,26 @@ async function payForResource(url, stationId) {
   const offer = (requirements.accepts || [])[0];
   if (!offer) throw new Error('402-Antwort enthält keine Zahlungsoptionen (accepts[]).');
   const network = String(offer.network || '').replace(/^iota:/, '');
+  if (!offer.nonce) throw new Error('402-Antwort enthält keine Nonce – Zahlungsbeweis nicht möglich.');
 
   const pay = await api('POST', '/api/agent/station/pay', {
     to: offer.payTo,
     amountNanos: offer.amountNanos,
     stationId,
     memo: `x402:${url}`,
+    x402Nonce: offer.nonce,
+    // Retry nach Timeout darf nicht doppelt zahlen: ein Key pro Nonce.
+    idempotencyKey: `x402:${offer.nonce}`,
   });
+  if (!pay.paymentSignature) throw new Error('Station hat keinen Zahlungsbeweis signiert.');
 
-  const second = await fetch(url, { headers: { 'X-Payment-Digest': pay.digest } });
+  const second = await fetch(url, {
+    headers: {
+      'X-Payment-Digest': pay.digest,
+      'X-Payment-Nonce': offer.nonce,
+      'X-Payment-Signature': pay.paymentSignature,
+    },
+  });
   return {
     status: second.status,
     network,

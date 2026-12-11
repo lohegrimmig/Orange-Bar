@@ -3,7 +3,7 @@
 // nie Assets, er liest nur die Chain und bestätigt/verbraucht einen Zahlungsbeweis.
 // Siehe docs/FACILITATOR.md.
 import { Router } from 'express';
-import { verifyPayment, settlePayment } from '../facilitator.js';
+import { verifyPayment, settlePayment, issuePaymentNonce } from '../facilitator.js';
 import { paywall } from '../paywall.js';
 import { config } from '../config.js';
 import { rateLimit } from '../ratelimit.js';
@@ -21,13 +21,23 @@ facilitatorRouter.get('/supported', (_req, res) => {
 });
 
 function readPaymentBody(req, res) {
-  const { network, digest, payTo, amountNanos } = req.body || {};
+  const { network, digest, payTo, amountNanos, nonce, signature } = req.body || {};
   if (!config.iotaNetworks.includes(network)) {
     res.status(400).json({ error: 'Unbekanntes Netzwerk.' });
     return null;
   }
-  return { network, digest, payTo, amountNanos, resource: req.body?.resource || null };
+  return { network, digest, payTo, amountNanos, nonce, signature, resource: req.body?.resource || null };
 }
+
+// Merchant fordert für eine konkrete Zahlung eine Einmal-Nonce an und reicht sie
+// in seiner 402-Antwort an den Zahler weiter. verify/settle akzeptieren nur
+// Beweise mit dieser Nonce und der Signatur des Tx-Absenders.
+facilitatorRouter.post('/nonce', rateLimit({ windowMs: 60_000, max: 60 }), (req, res) => {
+  const { network, payTo, amountNanos, resource } = req.body || {};
+  const result = issuePaymentNonce({ network, payTo, amountNanos, resource: resource || null });
+  if (!result.ok) return res.status(400).json({ error: result.error, code: result.code });
+  res.status(201).json({ nonce: result.nonce, expiresAt: result.expiresAt });
+});
 
 facilitatorRouter.post('/verify', rateLimit({ windowMs: 60_000, max: 120 }), async (req, res) => {
   const body = readPaymentBody(req, res);
@@ -41,10 +51,13 @@ facilitatorRouter.post('/settle', rateLimit({ windowMs: 60_000, max: 120 }), asy
   if (!body) return;
   const result = await settlePayment(body);
   if (!result.ok) {
-    const status = result.code === 'replay' ? 409 : result.code === 'notfound' ? 404 : 400;
+    const status = result.code === 'replay' ? 409
+      : result.code === 'notfound' ? 404
+      : result.code === 'pending' ? 425
+      : 400;
     return res.status(status).json({ success: false, error: result.error, code: result.code });
   }
-  res.json({ success: true, digest: result.digest, network: result.network });
+  res.json({ success: true, digest: result.digest, network: result.network, payer: result.payer });
 });
 
 // Demo-Merchant-Route: nur aktiv, wenn eine Empfänger-Adresse konfiguriert ist

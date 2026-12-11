@@ -12,6 +12,13 @@
 
 ---
 
+## v1.2.4 (Dezember 2026) — Security-Fixes
+
+- **Wallet-Setup mit Besitznachweis:** `POST /api/wallet/setup` leitet die Adresse serverseitig aus dem Public Key ab und verlangt eine Signatur (`proofSignatureB64`) über Instanz, Nutzer und Adresse. Vorher ließ sich eine fremde Adresse registrieren und per App-Login (Mintly) als eigene bestätigen.
+- **Zahlungsanfragen an die gebaute Tx gebunden:** `/api/wallet/tx/submit` ändert den Status einer Zahlungsanfrage nur, wenn die Tx-Bytes genau die sind, die `/tx/build` für diese Anfrage gebaut hat. Endzustände werden nie überschrieben. Vorher setzte jede beliebige Tx mit `payRequestId` die Anfrage auf `confirmed`.
+- **Facilitator: Beweis an den Zahler gebunden (Breaking):** Einmal-Nonce in der 402-Antwort + Signatur des Tx-Absenders über Nonce und Digest + Tx jünger als die Nonce. Neu: `POST /api/facilitator/nonce`, Header `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` bei `station/pay`. Siehe [docs/FACILITATOR.md](docs/FACILITATOR.md).
+- **Kein Fallback mehr auf `ORANGE_MASTER_KEY`** für das Mintly-Login-HMAC. `ORANGE_MINTLY_LOGIN_SECRET` ist Pflicht (≥ 32 Zeichen, ≠ Master-Key).
+
 ## v1.2.0 (Juli 2026) — Facilitator (Zahlungsempfänger für Agenten)
 
 **Kurz:** Agent-Stationen (v1.1.0) machen Agenten zahlungsfähig – aber ohne jemanden, der IOTA annimmt, gibt es nichts zu bezahlen. v1.2.0 schließt diese Lücke mit einem minimalen, **nicht-custodialen** x402-artigen Facilitator: Agent zahlt per `station_pay` **direkt** an eine Merchant-Adresse, Orange-Bar prüft danach nur den Zahlungsbeleg (Tx-Digest) und schaltet die Ressource frei. Architektur, Ablauf & MiCA-Einordnung: **[docs/FACILITATOR.md](docs/FACILITATOR.md)**.

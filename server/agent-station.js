@@ -6,6 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { encrypt, decrypt } from './crypto.js';
 import { createStationWallet, sendFromSecret, getBalance, isValidAddress } from './wallet.js';
 import { config } from './config.js';
+import { Ed25519Keypair } from '@iota/iota-sdk/keypairs/ed25519';
+import { paymentProofMessage } from './proof.js';
 import {
   db,
   insertAgentStation, getAgentStation, listAgentStationsByUser,
@@ -350,4 +352,19 @@ export async function payFromStation({
     if (tokenId) subAgentUsage(tokenId, day, policy.amount);
     return { ok: false, code: 'chain', error: `Stations-Zahlung fehlgeschlagen: ${err.message}`, paymentId };
   }
+}
+
+/**
+ * Signiert den x402-Zahlungsbeweis (Nonce + Digest) mit dem Stations-Schlüssel.
+ * Nur für einen Digest aufrufen, den diese Station gerade selbst bezahlt hat
+ * (siehe POST /api/agent/station/pay) – die Nachricht ist domänengetrennt, damit
+ * der Stations-Schlüssel nichts anderes als Zahlungsbeweise signiert.
+ */
+export async function signStationPaymentProof({ userId, stationId, nonce, digest }) {
+  const station = getStationForUser(userId, stationId);
+  if (!station) throw new Error('Station nicht gefunden.');
+  const keypair = Ed25519Keypair.fromSecretKey(decrypt(station.key_ciphertext).toString('utf8'));
+  const bytes = new TextEncoder().encode(paymentProofMessage({ nonce, digest }));
+  const { signature } = await keypair.signPersonalMessage(bytes);
+  return signature;
 }

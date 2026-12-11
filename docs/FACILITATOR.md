@@ -41,8 +41,9 @@ Agent (LLM)                Merchant/Resource-Server         Facilitator (Orange-
     │  GET /resource                │                              │
     │───────────────────────────────▶                              │
     │  402 Payment Required         │                              │
-    │  { accepts: [{ payTo,        │                              │
-    │    amountNanos, network }] } │                              │
+    │  { accepts: [{ payTo,        │  (Nonce: lokal per paywall() │
+    │    amountNanos, network,     │   oder POST /nonce)          │
+    │    nonce }] }                │                              │
     │◀───────────────────────────────                              │
     │                                │                              │
     │  zahlt via Agent-Station      │                              │
@@ -52,10 +53,13 @@ Agent (LLM)                Merchant/Resource-Server         Facilitator (Orange-
     │                                │                              │
     │  GET /resource                │                              │
     │  X-Payment-Digest: <digest>   │                              │
+    │  X-Payment-Nonce: <nonce>     │                              │
+    │  X-Payment-Signature: <sig>   │                              │
     │───────────────────────────────▶                              │
     │                                │  POST /settle                │
     │                                │  { network, digest, payTo,  │
-    │                                │    amountNanos, resource }  │
+    │                                │    amountNanos, resource,   │
+    │                                │    nonce, signature }       │
     │                                │──────────────────────────────▶
     │                                │◀── { success: true } ────────
     │  200 OK + Inhalt              │                              │
@@ -66,6 +70,28 @@ Der Agent zahlt **nicht** über den Facilitator — er zahlt direkt an die
 Merchant-Adresse (z. B. per MCP-Tool `station_pay`), der Facilitator prüft danach
 nur den fertigen Zahlungsbeleg (Tx-Digest).
 
+### Bindung an den Zahler (seit v1.2.4)
+
+Ein Tx-Digest ist öffentlich – jeder kann on-chain sehen, dass jemand an `payTo`
+gezahlt hat. Ein Digest allein ist deshalb **kein** Beweis, dass *der aktuelle
+Aufrufer* bezahlt hat (sonst: Front-Running, Wiederverwendung alter Zahlungen,
+"Verbrennen" fremder Belege über das öffentliche `/settle`). Ein gültiger Beweis
+braucht daher:
+
+1. **Nonce** aus der 402-Antwort – einmalig, 10 Min. gültig, an `network`, `payTo`,
+   `amountNanos` und `resource` gebunden.
+2. **Signatur des Tx-Absenders** (IOTA Personal Message, Ed25519) über
+   ```
+   Orange-Bar x402 payment
+   nonce:<nonce>
+   digest:<digest>
+   ```
+3. **Zeitpunkt:** Die Tx muss nach Ausgabe der Nonce final geworden sein
+   (Checkpoint-Zeitstempel, 60 s Toleranz).
+
+Nonce und Digest werden beim `settle` gemeinsam atomar verbraucht. Ein
+fehlgeschlagener Fremdversuch verbraucht nichts.
+
 ---
 
 ## 3. API
@@ -75,6 +101,7 @@ nur den fertigen Zahlungsbeleg (Tx-Digest).
 | Methode | Pfad | Zweck |
 |---|---|---|
 | `GET` | `/api/facilitator/supported` | Unterstützte Netzwerke/Assets (`iota:testnet` …) |
+| `POST` | `/api/facilitator/nonce` | Einmal-Nonce für `{ network, payTo, amountNanos, resource }` ausstellen (für die eigene 402-Antwort) |
 | `POST` | `/api/facilitator/verify` | Prüft eine Zahlung, **ohne** den Beweis zu verbrauchen |
 | `POST` | `/api/facilitator/settle` | Prüft **und verbraucht** den Beweis (einmalig, Replay-Schutz) |
 
@@ -86,16 +113,21 @@ nur den fertigen Zahlungsbeleg (Tx-Digest).
   "digest": "<tx-digest>",
   "payTo": "0x…",
   "amountNanos": "10000000",
-  "resource": "/api/premium-data"
+  "resource": "/api/premium-data",
+  "nonce": "<aus /nonce bzw. der 402-Antwort>",
+  "signature": "<Personal-Message-Signatur des Tx-Absenders, base64>"
 }
 ```
 
 `/verify` → `{ "isValid": true }` oder `{ "isValid": false, "error": "…", "code": "…" }`
-(Fehlercodes: `address`, `amount`, `digest`, `notfound`, `status`, `nomatch`).
+(Fehlercodes: `network`, `address`, `amount`, `digest`, `nonce`, `signature`,
+`notfound`, `status`, `nomatch`, `stale`, `pending`, `replay`).
 
-`/settle` → `{ "success": true, "digest": "…", "network": "testnet" }` oder
-`409 { "success": false, "code": "replay" }`, falls der Digest schon einmal
-verrechnet wurde.
+`/settle` → `{ "success": true, "digest": "…", "network": "testnet", "payer": "0x…" }`,
+`409 { "success": false, "code": "replay" }`, falls Digest oder Nonce schon
+verbraucht sind, oder `425 … "pending"`, wenn die Tx noch nicht final ist (erneut versuchen).
+
+**Breaking Change:** Beweise ohne `nonce` + `signature` werden abgelehnt.
 
 ### Merchant-Middleware (`server/paywall.js`)
 
@@ -114,8 +146,9 @@ app.get('/api/premium-data', paywall({
 });
 ```
 
-Ohne `X-Payment-Digest`-Header antwortet die Route mit `402` und den
-Zahlungsanforderungen; mit gültigem, noch nicht verbrauchtem Digest lässt sie durch.
+Ohne `X-Payment-Digest`-Header antwortet die Route mit `402`, den
+Zahlungsanforderungen und einer frischen `nonce`. Durchgelassen wird nur mit
+`X-Payment-Digest`, `X-Payment-Nonce` und `X-Payment-Signature` (siehe oben).
 
 ### Demo-Route
 
@@ -131,8 +164,10 @@ selbst konfigurierte Empfänger-Adresse.
 
 1. `GET url`
 2. Bei `402` → Zahlungsanforderungen aus `accepts[0]` lesen
-3. `station_pay` aus der Agent-Station an `payTo`
-4. `GET url` erneut mit `X-Payment-Digest: <digest>`
+3. `POST /api/agent/station/pay` an `payTo` mit `x402Nonce` – der Server signiert
+   den Beweis mit dem Stations-Schlüssel, ausschließlich für den Digest dieser Zahlung
+   (`paymentSignature` in der Antwort)
+4. `GET url` erneut mit `X-Payment-Digest`, `X-Payment-Nonce`, `X-Payment-Signature`
 5. Antwort zurückgeben
 
 Damit kann ein Agent **eigenständig** eine reale, bezahlpflichtige Ressource
@@ -143,8 +178,9 @@ konsumieren — Scope `station_spend` vorausgesetzt (siehe
 
 ## 5. Replay-Schutz
 
-Jeder Tx-Digest verbraucht sich über `/settle` **genau einmal**
-(`facilitator_receipts`, `digest` als `PRIMARY KEY`). Ein Zahlungsbeleg kann also
+Jeder Tx-Digest und jede Nonce verbrauchen sich über `/settle` **genau einmal**
+(`facilitator_receipts` mit `digest` als `PRIMARY KEY`, `facilitator_nonces.used_at`,
+beides in einer DB-Transaktion). Ein Zahlungsbeleg kann also
 nicht zweimal eine Ressource freischalten — auch nicht bei gleichzeitigen Anfragen
 (der zweite `INSERT` schlägt fehl, bevor etwas ausgeliefert wird).
 

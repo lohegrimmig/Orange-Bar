@@ -14,6 +14,7 @@ import {
 import { createHmac } from 'node:crypto';
 import { getAddress, signPersonalMessageForUser, isSelfCustody } from '../wallet.js';
 import { requireAuth } from '../session.js';
+import { mintlyLoginSecretFromEnv } from '../lib/mintlyShopLink.js';
 
 export const externalRouter = Router();
 externalRouter.use(requireAuth);
@@ -227,9 +228,9 @@ externalRouter.post('/login/confirm', async (req, res) => {
 });
 
 /** Mintly-Login ohne Server-Seed: HMAC über address:nonce:exp. */
-function mintLoginAttestation(address, nonce) {
-  const secret = process.env.ORANGE_MINTLY_LOGIN_SECRET || process.env.ORANGE_MASTER_KEY;
-  if (!secret) throw new Error('ORANGE_MINTLY_LOGIN_SECRET nicht konfiguriert.');
+export function mintLoginAttestation(address, nonce) {
+  // Bewusst KEIN Fallback auf ORANGE_MASTER_KEY: das Secret wird mit der App geteilt.
+  const secret = mintlyLoginSecretFromEnv();
   const exp = now() + 120;
   const payload = `${String(address).toLowerCase()}:${nonce}:${exp}`;
   const attest = createHmac('sha256', secret).update(payload).digest('hex');

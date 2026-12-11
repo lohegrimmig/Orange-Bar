@@ -12,6 +12,13 @@
 
 ---
 
+## v1.2.4 (December 2026) — Security fixes
+
+- **Wallet setup requires proof of possession:** `POST /api/wallet/setup` derives the address from the public key server-side and requires a signature (`proofSignatureB64`) over instance, user and address. Previously any address could be registered and then attested to external apps (Mintly login).
+- **Pay requests bound to the built tx:** `/api/wallet/tx/submit` only updates a pay request when the tx bytes are exactly those `/tx/build` produced for it; final states are never overwritten. Previously any tx with a `payRequestId` marked the request `confirmed`.
+- **Facilitator proofs bound to the payer (breaking):** one-time nonce in the 402 response + signature of the tx sender over nonce and digest + tx newer than the nonce. New: `POST /api/facilitator/nonce`, headers `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` on `station/pay`. See [docs/FACILITATOR.md](docs/FACILITATOR.md).
+- **No more fallback to `ORANGE_MASTER_KEY`** for the Mintly login HMAC. `ORANGE_MINTLY_LOGIN_SECRET` is required (≥ 32 chars, ≠ master key).
+
 ## v1.2.0 (July 2026) — Facilitator (a payee for agents)
 
 **In short:** Agent stations (v1.1.0) make agents able to pay — but without anyone accepting IOTA, there's nothing to pay for. v1.2.0 closes that gap with a minimal, **non-custodial** x402-style facilitator: the agent pays a merchant address **directly** via `station_pay`, and Orange-Bar only verifies the resulting payment proof (tx digest) to unlock the resource. Architecture, flow & MiCA framing: **[docs/FACILITATOR.md](docs/FACILITATOR.md)**.

@@ -308,6 +308,23 @@ const MIGRATIONS = [
     settled_at    INTEGER NOT NULL
   );
   `,
+  // v13: Facilitator-Nonces. Jede 402-Antwort bekommt eine Einmal-Nonce; ein
+  // Zahlungsbeweis gilt nur mit Signatur des Tx-Absenders über Nonce + Digest und
+  // nur für Transaktionen nach Ausgabe der Nonce (gegen Front-Running/Fremd-Digests).
+  `
+  CREATE TABLE IF NOT EXISTS facilitator_nonces (
+    nonce         TEXT PRIMARY KEY,
+    network       TEXT NOT NULL,
+    pay_to        TEXT NOT NULL,
+    amount_nanos  TEXT NOT NULL,
+    resource      TEXT,
+    issued_at     INTEGER NOT NULL,              -- ms
+    expires_at    INTEGER NOT NULL,              -- s (wie challenges)
+    used_at       INTEGER
+  );
+  ALTER TABLE facilitator_receipts ADD COLUMN nonce TEXT;
+  ALTER TABLE facilitator_receipts ADD COLUMN payer TEXT;
+  `,
 ];
 
 function migrate() {
@@ -385,8 +402,10 @@ export const insertPayRequest = db.prepare(`
   INSERT INTO pay_requests (id, origin, to_address, amount, memo, status, created_at, expires_at, project_id)
   VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`);
 export const getPayRequest = db.prepare('SELECT * FROM pay_requests WHERE id = ?');
+// Nur ausstehende Anfragen dürfen ihren Status wechseln – ein einmal gesetzter
+// Endzustand (confirmed/failed/rejected/expired) wird nie überschrieben.
 export const updatePayRequestStatus = db.prepare(
-  'UPDATE pay_requests SET status = ?, tx_digest = ? WHERE id = ?'
+  "UPDATE pay_requests SET status = ?, tx_digest = ? WHERE id = ? AND status = 'pending'"
 );
 
 // --- Gas Station ---
@@ -608,8 +627,15 @@ export function subAgentStationUsage(stationId, day, amountNanos) {
 
 // --- Facilitator (x402-artig, verify-only) ---
 export const insertFacilitatorReceipt = db.prepare(`
-  INSERT INTO facilitator_receipts (digest, network, pay_to, amount_nanos, resource, settled_at)
-  VALUES (?, ?, ?, ?, ?, ?)`);
+  INSERT INTO facilitator_receipts (digest, network, pay_to, amount_nanos, resource, settled_at, nonce, payer)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+export const insertFacilitatorNonce = db.prepare(`
+  INSERT INTO facilitator_nonces (nonce, network, pay_to, amount_nanos, resource, issued_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`);
+export const getFacilitatorNonce = db.prepare('SELECT * FROM facilitator_nonces WHERE nonce = ?');
+export const markFacilitatorNonceUsed = db.prepare(
+  'UPDATE facilitator_nonces SET used_at = ? WHERE nonce = ? AND used_at IS NULL'
+);
 export const getFacilitatorReceipt = db.prepare('SELECT * FROM facilitator_receipts WHERE digest = ?');
 
 // Abgelaufene Einträge regelmäßig entsorgen.
@@ -617,6 +643,7 @@ export function cleanupExpired() {
   const t = now();
   db.prepare('DELETE FROM challenges WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM facilitator_nonces WHERE expires_at < ?').run(t);
   db.prepare("UPDATE pay_requests SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").run(t);
   db.prepare("UPDATE verify_requests SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").run(t);
   db.prepare('DELETE FROM entitlements WHERE expires_at < ?').run(t);

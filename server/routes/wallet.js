@@ -24,6 +24,7 @@ import {
 } from '../wallet.js';
 import { requireAuth } from '../session.js';
 import { policyCheck } from '../identity/policy.js';
+import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
 
 export const walletRouter = Router();
 walletRouter.use(requireAuth);
@@ -247,7 +248,7 @@ walletRouter.post('/setup', async (req, res) => {
   if (getWalletByUser.get(req.user.id)) {
     return res.status(409).json({ error: 'Wallet existiert bereits.' });
   }
-  const { credentialId, address, wrapped, publicKeyB64 } = req.body || {};
+  const { credentialId, address, wrapped, publicKeyB64, proofSignatureB64 } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) {
     return res.status(403).json({ error: 'Passkey gehört nicht zu diesem Konto.' });
@@ -259,11 +260,12 @@ walletRouter.post('/setup', async (req, res) => {
     return res.status(400).json({ error: 'Ungültiger Public Key.' });
   }
   try {
-    const result = initSelfCustodyWallet(req.user.id, {
+    const result = await initSelfCustodyWallet(req.user.id, {
       address: String(address || ''),
       publicKey,
       credentialId: cred.id,
       wrapped: String(wrapped || ''),
+      proofSignature: String(proofSignatureB64 || ''),
     });
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -347,10 +349,14 @@ walletRouter.post('/tx/build', async (req, res) => {
   const { to, amountNanos, objectId, payRequestId } = req.body || {};
   const network = userNetwork(req);
   let txMeta = null;
+  let pr = null;
   if (payRequestId) {
-    const pr = getPayRequest.get(String(payRequestId));
+    pr = getPayRequest.get(String(payRequestId));
     if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
       return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.' });
+    }
+    if (objectId) {
+      return res.status(400).json({ error: 'Zahlungsanfragen können nur mit IOTA bezahlt werden.' });
     }
     txMeta = { payRequestId: pr.id, payOrigin: pr.origin };
   }
@@ -367,8 +373,7 @@ walletRouter.post('/tx/build', async (req, res) => {
     let amount;
     try { amount = BigInt(amountNanos); } catch { amount = 0n; }
     if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
-    if (payRequestId) {
-      const pr = getPayRequest.get(String(payRequestId));
+    if (pr) {
       if (pr.to_address !== to || pr.amount !== amount.toString()) {
         return res.status(400).json({ error: 'Zahlungsanfrage passt nicht zur Transaktion.' });
       }
@@ -384,6 +389,14 @@ walletRouter.post('/tx/build', async (req, res) => {
       }
     }
     const txBytesB64 = await buildTransferBytes(network, getAddress(req.user.id), to, amount.toString());
+    if (pr) {
+      bindPayRequestTx({
+        userId: req.user.id,
+        payRequestId: pr.id,
+        txBytesB64,
+        expiresAt: Math.min(pr.expires_at, now() + config.txChallengeTtlSeconds),
+      });
+    }
     res.json({
       txBytesB64,
       tx: { kind: 'iota', to, amountNanos: amount.toString(), network, ...txMeta },
@@ -398,9 +411,21 @@ walletRouter.post('/tx/submit', async (req, res) => {
   if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
   const { txBytesB64, signatureB64, payRequestId } = req.body || {};
   if (!txBytesB64 || !signatureB64) return res.status(400).json({ error: 'Fehlende Signaturdaten.' });
+  // Mit payRequestId nur Bytes akzeptieren, die /tx/build für genau diese Anfrage
+  // gebaut hat – geprüft BEVOR irgendetwas on-chain ausgeführt wird.
+  let binding = null;
+  if (payRequestId) {
+    const pr = getPayRequest.get(String(payRequestId));
+    if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
+      return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.', code: 'pay-request' });
+    }
+    binding = checkPayRequestTx({ userId: req.user.id, payRequestId: pr.id, txBytesB64 });
+    if (!binding.ok) return res.status(400).json({ error: binding.error, code: 'pay-request-mismatch' });
+  }
   try {
     const result = await submitSignedTransaction(userNetwork(req), txBytesB64, signatureB64);
-    if (payRequestId) {
+    if (binding) {
+      consumePayRequestTx(binding.id);
       updatePayRequestStatus.run(
         payRequestStatusFromChain(result.status, result.digest),
         result.digest,

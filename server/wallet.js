@@ -9,6 +9,7 @@ import { NANOS_PER_IOTA, fromBase64, toBase64 } from '@iota/iota-sdk/utils';
 import { decodeIotaPrivateKey } from '@iota/iota-sdk/cryptography';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
+import { addressFromEd25519PublicKey, walletSetupMessage, verifyAddressSignature } from './proof.js';
 import { encrypt, decrypt } from './crypto.js';
 import {
   insertWallet, getWalletByUser,
@@ -254,21 +255,35 @@ export function isSelfCustody(userId) {
 
 /**
  * Legt ein reines Self-Custody-Wallet an (PRF-first, kein Server-Schlüssel).
- * Der Client liefert Adresse, Public Key und den PRF-verschlüsselten Seed.
+ * Der Client liefert Public Key, den PRF-verschlüsselten Seed und eine
+ * Personal-Message-Signatur über walletSetupMessage(). Die Adresse wird
+ * serverseitig aus dem Public Key abgeleitet – eine vom Client gemeldete Adresse
+ * muss dazu passen. Ohne Besitznachweis könnte ein Nutzer sonst eine fremde
+ * Adresse als "seine" registrieren (und z. B. per App-Login bestätigen lassen).
  */
-export function initSelfCustodyWallet(userId, { address, publicKey, credentialId, wrapped }) {
+export async function initSelfCustodyWallet(userId, { address, publicKey, credentialId, wrapped, proofSignature }) {
   if (config.custodialMode) {
     throw new Error('initSelfCustodyWallet nur im Non-Custodial-Modus.');
   }
   if (getWalletByUser.get(userId)) throw new Error('Wallet existiert bereits.');
-  if (!isValidAddress(address)) throw new Error('Ungültige Wallet-Adresse.');
   if (!publicKey || publicKey.length !== 32) throw new Error('Ungültiger Public Key.');
   if (typeof wrapped !== 'string' || wrapped.length < 20) throw new Error('Ungültiger verschlüsselter Seed.');
-  insertWallet.run(userId, address, Buffer.alloc(0), 'ed25519', now());
+  const derived = addressFromEd25519PublicKey(publicKey);
+  if (address && String(address).toLowerCase() !== derived) {
+    throw new Error('Adresse passt nicht zum Public Key.');
+  }
+  const message = walletSetupMessage({ rpId: config.rpId, userId, address: derived });
+  const signer = await verifyAddressSignature(message, proofSignature, derived);
+  if (!signer || !signer.equals(Buffer.from(publicKey))) {
+    throw new Error('Besitznachweis für die Wallet-Adresse fehlt oder ist ungültig.');
+  }
+  // Erneut prüfen: zwischen den awaits könnte ein paralleler Request angelegt haben.
+  if (getWalletByUser.get(userId)) throw new Error('Wallet existiert bereits.');
+  insertWallet.run(userId, derived, Buffer.alloc(0), 'ed25519', now());
   setWalletPublicKey.run(Buffer.from(publicKey), userId);
   upsertSelfCustodyKey.run(userId, credentialId, wrapped, now());
   setWalletSelfCustody.run(1, Buffer.alloc(0), userId);
-  return { address };
+  return { address: derived };
 }
 
 /** Exportiert den 32-Byte-Seed (hex) – nur solange noch custodial. Damit kann der

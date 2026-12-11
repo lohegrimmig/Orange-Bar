@@ -20,6 +20,7 @@ import { legalRouter } from './routes/legal.js';
 import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
+import { mintlyLoginSecretFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -98,6 +99,7 @@ app.get('/api/config', (_req, res) => {
     custodialMode: config.custodialMode,
     version: config.version,
     rpName: config.rpName,
+    rpId: config.rpId,
     networks: config.iotaNetworks,
     barkeeperMode: config.barkeeperMode,
   });
@@ -131,6 +133,13 @@ app.listen(config.port, () => {
     console.warn('[orange-bar] ⚠️  Siehe docs/CUSTODIAL.md – Standard ist Non-Custodial ohne diese Variable.');
   } else {
     console.log('[orange-bar] Non-Custodial-Modus (Standard): Server signiert keine Nutzer-Transaktionen.');
+  }
+  if (!config.custodialMode && config.trustedAppOrigins.length) {
+    try {
+      mintlyLoginSecretFromEnv();
+    } catch (err) {
+      console.warn(`[orange-bar] ⚠️  Externer App-Login (HMAC) deaktiviert: ${err.message}`);
+    }
   }
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);

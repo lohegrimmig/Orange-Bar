@@ -29,7 +29,7 @@ test('Repo: server/wallet.js enthält erwartete Exporte', () => {
   for (const name of WALLET_EXPORTS) {
     assert.match(
       src,
-      new RegExp(`export function ${name}`),
+      new RegExp(`export (async )?function ${name}\\b`),
       `${name} fehlt in server/wallet.js – veralteter Stand auf dem Server? git pull origin main`,
     );
   }

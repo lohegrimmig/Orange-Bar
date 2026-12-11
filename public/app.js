@@ -7,7 +7,10 @@ import {
   getPrfOutput, wrapSeed, unwrapSeed, prfMaybeSupported, deriveSeedFromPrf, probePrfSupport,
   withPrfEval, prfFromExtensionResults,
 } from '/prf.js';
-import { signIotaTransactionBytes, hexToBytes, addressFromSeed, publicKeyFromSeed } from '/iota-sign.js';
+import {
+  signIotaTransactionBytes, hexToBytes, addressFromSeed, publicKeyFromSeed,
+  signPersonalMessage, walletSetupMessage,
+} from '/iota-sign.js';
 import { obUrl } from '/ob-path.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -185,6 +188,7 @@ async function loadAppConfig() {
     state.selfCustody = !state.custodialMode;
     state.version = cfg.version || state.version;
     state.barkeeperMode = cfg.barkeeperMode || 'open';
+    state.rpId = cfg.rpId || null;
     applyModeUi();
     applyBarkeeperUi();
   } catch { /* Offline/Startup */ }
@@ -258,8 +262,12 @@ async function setupNonCustodialWallet(credentialIds = [], existingPrf = null) {
   const pub = await publicKeyFromSeed(seed);
   const wrapped = await wrapSeed(seed, out.prf);
   const pubB64 = btoa(String.fromCharCode(...new Uint8Array(pub)));
+  // Besitznachweis: Server registriert die Adresse nur mit gültiger Signatur.
+  const rpId = state.rpId || (await api('/api/config')).rpId;
+  const userId = state.user?.id || (await api('/api/auth/me')).user?.id;
+  const proofSignatureB64 = await signPersonalMessage(walletSetupMessage({ rpId, userId, address }), seed);
   const setup = await api('/api/wallet/setup', {
-    credentialId: out.credentialId, address, wrapped, publicKeyB64: pubB64,
+    credentialId: out.credentialId, address, wrapped, publicKeyB64: pubB64, proofSignatureB64,
   });
   seed.fill(0);
   state.selfCustody = true;

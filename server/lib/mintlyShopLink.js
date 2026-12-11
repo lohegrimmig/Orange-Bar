@@ -127,8 +127,18 @@ export function mintlyLoginSecretFromEnv() {
     process.env.ORANGE_MINTLY_LOGIN_SECRET ||
     process.env.ORANGE_ILF_LOGIN_SECRET ||
     '';
-  if (!raw.trim()) {
+  const secret = raw.trim();
+  if (!secret) {
     throw new Error('ORANGE_MINTLY_LOGIN_SECRET ist nicht konfiguriert.');
   }
-  return raw.trim();
+  // Das Login-Secret wird mit einer fremden App geteilt. Es darf niemals der
+  // Master-Key sein, der alle Wallet-/TOTP-Schlüssel dieses Servers verschlüsselt.
+  const master = (process.env.ORANGE_MASTER_KEY || '').trim();
+  if (master && secret.toLowerCase() === master.toLowerCase()) {
+    throw new Error('ORANGE_MINTLY_LOGIN_SECRET darf nicht gleich ORANGE_MASTER_KEY sein.');
+  }
+  if (secret.length < 32) {
+    throw new Error('ORANGE_MINTLY_LOGIN_SECRET ist zu kurz (mindestens 32 Zeichen).');
+  }
+  return secret;
 }
