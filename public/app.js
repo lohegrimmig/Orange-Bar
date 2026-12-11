@@ -84,7 +84,7 @@ function renderQr(el, text) {
     qr.make();
     el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   } catch {
-    el.innerHTML = `<code class="wrap small">${text}</code>`;
+    el.innerHTML = `<code class="wrap small">${escHtml(text)}</code>`;
   }
 }
 
@@ -529,7 +529,7 @@ async function loadActivity() {
         <div class="act-ico ${incoming ? 'in' : ''}">${incoming ? '↙' : '↗'}</div>
         <div class="act-main">
           <div>${incoming ? t('home.received') : t('home.sent')}${it.status !== 'success' ? t('home.failedSuffix') : ''}</div>
-          <div class="act-digest">${it.digest}</div>
+          <div class="act-digest">${escHtml(it.digest)}</div>
         </div>
         <div class="act-amount ${incoming ? 'in' : ''}">
           ${it.amountNanos != null ? `${incoming ? '+' : ''}${fmtIota(it.amountNanos)}` : '–'}
@@ -537,7 +537,7 @@ async function loadActivity() {
       box.appendChild(div);
     }
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -1029,7 +1029,7 @@ async function loadNfts() {
     }
     finishNftGallery();
   } catch (err) {
-    list.innerHTML = `<p class="warn">${err.message}</p>`;
+    list.innerHTML = `<p class="warn">${escHtml(err.message)}</p>`;
     syncNftLoadMoreUi();
   } finally {
     nftFetchBusy = false;
@@ -1182,7 +1182,7 @@ async function onSelfCustodyToggle() {
     setMsg($('#sc-msg'), t('sc.exporting'), true);
     const { challengeId, options } = await api('/api/wallet/custody/export/options', {});
     const assertion = await getPasskeyAssertion(options);
-    const { seedHex } = await api('/api/wallet/custody/export/verify', { challengeId, response: assertion });
+    const { seedHex, enableTicket } = await api('/api/wallet/custody/export/verify', { challengeId, response: assertion });
 
     // 2) PRF-Geheimnis vom Passkey holen und Seed damit verschlüsseln.
     setMsg($('#sc-msg'), t('sc.wrapping'), true);
@@ -1192,9 +1192,14 @@ async function onSelfCustodyToggle() {
     if (!out) { toggle.checked = false; return setMsg($('#sc-msg'), t('sc.noprf')); }
     const seed = hexToBytes(seedHex);
     const wrapped = await wrapSeed(seed, out.prf);
+    // Gegenprobe vor dem Punkt ohne Rückkehr: Lässt sich der Blob wieder öffnen?
+    const check = await unwrapSeed(wrapped, out.prf);
+    const same = check.length === seed.length && check.every((b, i) => b === seed[i]);
+    check.fill(0);
+    if (!same) throw new Error(t('sc.noprf'));
 
-    // 3) Aktivieren: Server löscht seinen Schlüssel.
-    await api('/api/wallet/custody/enable', { credentialId: out.credentialId, wrapped });
+    // 3) Aktivieren: Server löscht seinen Schlüssel (nur mit Ticket aus Schritt 1).
+    await api('/api/wallet/custody/enable', { credentialId: out.credentialId, wrapped, enableTicket });
     seed.fill(0);
     state.selfCustody = true;
     toggle.disabled = true;
@@ -1294,7 +1299,7 @@ async function loadCredentials() {
     }
     if (!credentials.length) box.innerHTML = `<p class="muted small">${t('cred.none')}</p>`;
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -1420,7 +1425,7 @@ async function loadProjects() {
     box.dataset.loadedAt = String(Date.now()); // Signal: Re-Render abgeschlossen (u. a. für Tests)
   } catch (err) {
     if (err.name === 'AbortError') return;
-    box.innerHTML = `<p class="warn small">${err.message}</p>`;
+    box.innerHTML = `<p class="warn small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -1430,7 +1435,7 @@ function renderProject(p) {
   el.innerHTML = `
     <div class="project-head">
       <strong class="p-name"></strong>
-      <span class="net-dot ${p.network}"></span><span class="small muted p-net"></span>
+      <span class="net-dot ${escHtml(p.network)}"></span><span class="small muted p-net"></span>
     </div>
     <div class="p-row"><span class="muted small" data-i18n="bk.id">Projekt-ID</span>
       <code class="p-id"></code></div>
@@ -1768,7 +1773,7 @@ function maybeShowAppLoginBanner() {
     ? `${t('app.payout')} · ${appName}`
     : `${t('app.login')} · ${appName}`;
 
-  banner.innerHTML = `🔐 <strong>${title}</strong><br />
+  banner.innerHTML = `🔐 <strong>${escHtml(title)}</strong><br />
     <span class="muted small">${t('app.loginhint')}</span>
     <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
       <button id="btn-app-login" class="primary">${t('app.loginconfirm')}</button>
@@ -1850,7 +1855,7 @@ async function loadIdentity() {
       box.appendChild(div);
     }
   } catch (err) {
-    box.innerHTML = `<p class="warn small">${err.message}</p>`;
+    box.innerHTML = `<p class="warn small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -2012,7 +2017,7 @@ async function loadAgentTokens() {
     }
     if (!tokens.length) box.innerHTML = `<p class="muted small">${t('ag.none')}</p>`;
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -2109,7 +2114,7 @@ async function loadAgentStations() {
       div.innerHTML = `
         <div class="project-head">
           <strong></strong>
-          <span class="badge">${s.network}${s.enabled ? '' : ' · ' + t('ag.stationDisabled')}</span>
+          <span class="badge">${escHtml(s.network)}${s.enabled ? '' : ' · ' + t('ag.stationDisabled')}</span>
         </div>
         <div class="p-row muted small addr-chip wrap"></div>
         <div class="muted small">${t('bk.balance')}: ${bal} IOTA${limits.length ? ' · ' + limits.join(', ') : ''}</div>
@@ -2139,7 +2144,7 @@ async function loadAgentStations() {
     }
     if (!stations.length) box.innerHTML = `<p class="muted small">${t('ag.stationNone')}</p>`;
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 

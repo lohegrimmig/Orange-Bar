@@ -124,11 +124,16 @@ await new Promise((resolve, reject) => {
 console.log(`Server läuft auf ${BASE}\n`);
 
 // ---------- Browser-Hilfen ----------
+const cspViolations = [];
 const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
 
 async function newDevice(device) {
   const context = await browser.newContext({ ...device, baseURL: BASE });
   const page = await context.newPage();
+  // CSP-Verstöße über den ganzen Lauf sammeln (Abschluss-Check unten).
+  page.on('console', (msg) => {
+    if (/Content Security Policy/i.test(msg.text())) cspViolations.push(`${page.url()}: ${msg.text()}`);
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -702,6 +707,20 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
   if (!prfWorks) {
     console.log('  ⚠ übersprungen: virtueller Authenticator ohne PRF-Unterstützung');
   } else if (E2E_CUSTODIAL) {
+    await check('Self-Custody-Aktivierung ohne Passkey-Ticket gesperrt (403)', async () => {
+      const r = await page.evaluate(async () => {
+        const { credentials } = await (await fetch('/api/wallet/custody')).json();
+        const res = await fetch('/api/wallet/custody/enable', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credentialId: credentials[0].id, wrapped: btoa('x'.repeat(60)) }),
+        });
+        return { status: res.status, code: (await res.json()).code };
+      });
+      assert(r.status === 403 && r.code === 'custody-ticket', JSON.stringify(r));
+      const c = await page.evaluate(async () => (await fetch('/api/wallet/custody')).json());
+      assert(c.selfCustody === false, 'Server-Schlüssel wurde trotzdem gelöscht');
+    });
+
     await check('Self-Custody per PRF aktivieren (Custodial → Self-Custody)', async () => {
       page.once('dialog', (d) => d.accept());
       await page.click('.nav-btn[data-goto="settings"]');
@@ -724,6 +743,43 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
     });
   }
 }
+
+// ---------- Security-Header ----------
+await check('Security-Header gesetzt (CSP, Frame-Schutz, nosniff, no-store für API)', async () => {
+  const page = (await newDevice(DEVICES.iphone)).page;
+  const res = await page.goto('/');
+  const h = res.headers();
+  assert(/script-src 'self'(;|$)/.test(h['content-security-policy'] || ''), `CSP fehlt/zu offen: ${h['content-security-policy']}`);
+  assert(/frame-ancestors 'none'/.test(h['content-security-policy']), 'frame-ancestors fehlt');
+  assert(h['x-frame-options'] === 'DENY', 'X-Frame-Options fehlt');
+  assert(h['x-content-type-options'] === 'nosniff', 'nosniff fehlt');
+  assert(!h['cross-origin-opener-policy'], 'COOP würde den Popup-Modus (window.opener) brechen');
+  const api = await page.evaluate(async () => (await fetch('/api/config')).headers.get('cache-control'));
+  assert(api === 'no-store', `API Cache-Control: ${api}`);
+  // Inline-Skript wird blockiert (Schutz bei künftigen XSS-Lücken)
+  const blocked = await page.evaluate(() => new Promise((resolve) => {
+    window.__cspProbe = false;
+    document.addEventListener('securitypolicyviolation', () => resolve(window.__cspProbe === false), { once: true });
+    const sc = document.createElement('script');
+    sc.textContent = 'window.__cspProbe = true';
+    document.body.appendChild(sc);
+    setTimeout(() => resolve(false), 2000);
+  }));
+  assert(blocked, 'Inline-Skript wurde nicht blockiert');
+  // Gegenprobe: Die Konsolen-Erkennung muss den erwarteten Verstoß gesehen haben,
+  // sonst wäre der Check „Keine CSP-Verstöße“ wertlos.
+  for (let i = 0; i < 20 && !cspViolations.length; i++) await page.waitForTimeout(100);
+  assert(cspViolations.length > 0, 'CSP-Verstöße werden in der Konsole nicht erkannt');
+  cspViolations.length = 0; // erwarteter Verstoß der Probe
+  await page.goto('/demo/game.html');
+  await page.waitForFunction(() => typeof window.OrangeBar === 'function');
+  await page.goto('/legal/impressum');
+  await page.context().close();
+});
+
+await check('Keine CSP-Verstöße im gesamten Lauf', async () => {
+  assert(cspViolations.length === 0, `CSP-Verstöße:\n${cspViolations.slice(0, 5).join('\n')}`);
+});
 
 // ---------- Abschluss ----------
 await browser.close();

@@ -40,6 +40,10 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 | Erster registrierter Nutzer wurde Admin; `ORANGE_ADMIN_USERS` per Nutzername | Wer eine frisch deployte Instanz zuerst erreichte (bzw. den eingetragenen Namen zuerst registrierte), bekam das Admin-Flag. *Einordnung:* Seit dem Entfernen des Admin-Routers (Juli 2026) schaltet das Flag keine Server-Funktion frei – die Lücke war latent und hätte jede künftige Admin-Funktion geerbt | Keine Rechte mehr per Registrierung. Admin nur per `npm run admin -- grant <nutzer>` auf dem Server oder User-ID in `ORANGE_ADMIN_USERS`; zur Laufzeit ausgewertet (`server/admin.js`, `requireAdmin` für künftige Routen); Start-Warnung bei noch freien Nutzernamen. Tests: `tests/admin-bootstrap.test.js`, E2E |
 | Open Redirect über `?pay=…&return=…` und `?verify=…&return=…` | Weiterleitung von der Wallet-Domain auf beliebige Seiten (Phishing); bei bereits abgeschlossenen Anfragen sofort, ohne Klick | Server prüft `return` (`server/return-url.js`): nur absolute http(s)-URLs ohne Zugangsdaten an die eigenen Origins, `ORANGE_TRUSTED_APPS` oder die `allowed_origins` des Projekts. Die gespeicherte Anfrage-`origin` zählt bewusst nicht (Origin-Header ist außerhalb des Browsers fälschbar). Die App leitet nur an die geprüfte `returnUrl` weiter. Tests: `tests/return-url.test.js`, E2E |
 | Kein `trust proxy` | Hinter dem Reverse-Proxy teilten sich alle Nutzer ein Rate-Limit → Login/Registrierung per Bot für alle blockierbar | `trust proxy` mit sicherem Standard: X-Forwarded-For nur von lokalen Gegenübern (loopback, privat, Docker), sonst ignoriert – kein Fälschen, wenn Node direkt erreichbar ist. Anpassbar per `ORANGE_TRUST_PROXY`; IPv6 wird pro /64 begrenzt; einmalige Warnung, wenn ein Proxy-Header ankommt, aber nicht ausgewertet wird; `ORANGE_BIND_HOST` (`server/client-ip.js`). Tests: `tests/trust-proxy.test.js` |
+| Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich | `server/security-headers.js`: CSP mit `script-src 'self'` (kein Inline-JS, Demo-Skript ausgelagert), `frame-ancestors 'none'` + `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS über HTTPS (`ORANGE_HSTS`), `Cache-Control: no-store` für `/api`. Bewusst ohne COOP (Popup-Modus braucht `window.opener`) und CORP (SDK wird fremd eingebunden). Zusätzlich alle Fehlermeldungen und Server-Werte in `innerHTML` escaped. Tests: `tests/security-headers.test.js`; E2E prüft Header, blockiert ein Inline-Skript und sammelt CSP-Verstöße über den ganzen Lauf |
+| `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session ließ sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Einmal-Ticket aus `/custody/export/verify` (Passkey-Bestätigung, 5 min, an Nutzer **und** Passkey gebunden); Blob-Format geprüft (60 Byte); App prüft vor dem Aktivieren, dass sich der Blob wieder öffnen lässt. Tests: `tests/custody-enable.test.js`, E2E |
+| Abhängigkeiten (`npm audit`: 3 Meldungen) | `proxy-addr` (kritisch: IP-Spoofing über IPv4-gemappte IPv6 – relevant, seit `trust proxy` aktiv ist), `body-parser` (DoS), `qs` (DoS) | `npm audit fix`; `qs` per `overrides` auf ≥ 6.16.3 (Express pinnt `~6.15`). Stand: 0 Meldungen |
+| `fetch` zur App-API ohne Timeout | Hängende App-API blockiert Login-Anfragen | `AbortSignal.timeout(10 s)` in `external.js`, `mintlyShopLink.js` und der ILF-Bridge |
 
 Zusätzlich behoben: Bei der Self-Custody-Aktivierung konnte der Seed für einen bereits
 gelöschten Passkey verschlüsselt werden (siehe `docs/CUSTODIAL.md`).
@@ -55,15 +59,12 @@ einplanen.
 
 | Punkt | Risiko | Vorschlag |
 |---|---|---|
-| `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session lässt sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Passkey-Schritt verlangen und prüfen, dass der Blob zum Schlüssel passt (z. B. Signatur mit dem entschlüsselten Schlüssel) |
-| Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich; viele `innerHTML`-Zuweisungen | `helmet`, strikte CSP, `frame-ancestors 'none'`, `textContent` statt `innerHTML` |
-| Login-Attest in der URL (`ob_attest`) | Landet in History, Logs und Referrer | Fragment (`#`) oder Code-Austausch per Backchannel |
+| Login-Attest in der URL (`ob_attest`) | Landet in History, Server-Logs der App und ggf. im Referrer der App-Seite. *Abgemildert:* 120 s gültig, Nonce einmalig (Pflicht in der App), v2 an die App gebunden | Fragment (`#`) oder Code-Austausch per Backchannel – braucht Änderungen in allen vier Apps; bis dahin: App entfernt die Parameter sofort aus der URL (`history.replaceState`) und setzt `Referrer-Policy: no-referrer` auf der Callback-Seite |
 
 ### Mittel
 
-- `fetch` zur App-API ohne Timeout (`fetchMintlyChallenge`) – `AbortSignal.timeout(…)` setzen.
 - Login-Optionen mit Nutzername antworten bei unbekanntem Namen mit `404` → Nutzernamen erratbar.
-- `POST /api/pay/request/:id/reject` ohne Authentifizierung.
+- `POST /api/pay/request/:id/reject` ohne Authentifizierung (Einordnung: Die ID ist eine zufällige UUID, nur Spiel und Nutzer kennen sie – Risiko gering).
 - TOTP ohne Replay-Schutz (derselbe Code ist ca. 90 s gültig); TOTP-Secret liegt während der Einrichtung im Klartext in `challenges`.
 - Master-Key wird ohne `ORANGE_MASTER_KEY` automatisch neben der Datenbank (`data/`) abgelegt – in Produktion sollte der Start ohne Variable scheitern.
 - Deploy-Workflow vertraut dem SSH-Host-Key beim ersten Kontakt (`ssh-keyscan`) und hat kein Rollback.
@@ -88,15 +89,15 @@ einplanen.
 - [ ] Spiele/Integrationen prüfen `ob_digest` zusätzlich on-chain (Empfänger, Betrag)
 - [ ] Facilitator-Clients senden `X-Payment-Nonce` und `X-Payment-Signature`
 - [ ] Reverse-Proxy hängt die Client-IP an `X-Forwarded-For` an (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy: automatisch); Start-Log „Trust proxy“ prüfen; keine Warnung „X-Forwarded-For … nicht ausgewertet“ im Log; Node mit `ORANGE_BIND_HOST=127.0.0.1` oder per Firewall nur über den Proxy erreichbar
-- [ ] HTTPS mit HSTS am Reverse-Proxy; Security-Header ergänzt, solange die App sie nicht selbst setzt
-- [ ] `npm audit` geprüft (zuletzt: 3 Meldungen in Abhängigkeiten, noch nicht bewertet)
+- [ ] HTTPS am Reverse-Proxy; Security-Header setzt die App selbst (v1.2.5) – Proxy darf sie nicht überschreiben (insbesondere keine eigene, lockerere CSP)
+- [ ] `npm audit` regelmäßig prüfen (Stand v1.2.5: 0 Meldungen)
 
 ---
 
 ## 5. Tests
 
 ```bash
-npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js, tests/admin-bootstrap.test.js , tests/return-url.test.js und tests/trust-proxy.test.js
+npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js, tests/admin-bootstrap.test.js , tests/return-url.test.js, tests/trust-proxy.test.js, tests/security-headers.test.js und tests/custody-enable.test.js
 npm run test:e2e     # Browser-E2E, Custodial-Modus (inkl. Umstieg auf Self-Custody per PRF)
 npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besitznachweis)
 ```

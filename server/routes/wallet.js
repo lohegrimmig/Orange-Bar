@@ -53,6 +53,14 @@ const requireServerKey = (req, res, next) => {
   next();
 };
 
+const CUSTODY_TICKET_TTL = 300;
+
+/** PRF-verschlüsselter Seed: base64(iv 12 ‖ AES-GCM(Seed 32) ‖ Tag 16) = 60 Byte. */
+export function isWrappedSeed(wrapped) {
+  if (typeof wrapped !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(wrapped)) return false;
+  return Buffer.from(wrapped, 'base64').length === 60;
+}
+
 const userNetwork = (req) => req.user.network || config.iotaNetwork;
 
 walletRouter.get('/summary', async (req, res) => {
@@ -309,17 +317,33 @@ walletRouter.post('/custody/export/verify', requireServerKey, (req, res) => {
   }).then((verification) => {
     if (!verification.verified) return res.status(401).json({ error: 'Bestätigung fehlgeschlagen.' });
     updateCredentialCounter.run(verification.authenticationInfo.newCounter, cred.id);
-    res.json({ seedHex: exportSeedHex(req.user.id) });
+    // Einmal-Ticket fürs Aktivieren: bindet den unumkehrbaren Schritt an diese
+    // Passkey-Bestätigung (eine gestohlene Session allein reicht nicht mehr).
+    const enableTicket = randomUUID();
+    insertChallenge.run(enableTicket, 'custody-enable', req.user.id, cred.id, null, now() + CUSTODY_TICKET_TTL);
+    res.json({ seedHex: exportSeedHex(req.user.id), enableTicket });
   }).catch((err) => res.status(400).json({ error: `Passkey-Prüfung fehlgeschlagen: ${err.message}` }));
 });
 
 // Self-Custody aktivieren: verschlüsselten Seed für den aktuellen Passkey ablegen
 // und den serverseitigen Schlüssel löschen (Punkt ohne Rückkehr).
+// Voraussetzung: enableTicket aus /custody/export/verify (frische Passkey-Bestätigung,
+// derselbe Passkey, max. 5 Minuten alt, einmalig).
 walletRouter.post('/custody/enable', requireServerKey, (req, res) => {
-  const { credentialId, wrapped } = req.body || {};
+  const { credentialId, wrapped, enableTicket } = req.body || {};
+  const ticket = getChallenge.get(String(enableTicket || ''));
+  if (!ticket || ticket.kind !== 'custody-enable' || ticket.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'Bitte erneut mit dem Passkey bestätigen.', code: 'custody-ticket' });
+  }
+  deleteChallenge.run(ticket.id);
+  if (ticket.expires_at < now()) {
+    return res.status(403).json({ error: 'Bestätigung abgelaufen – bitte erneut starten.', code: 'custody-ticket' });
+  }
   const cred = getCredentialById.get(String(credentialId || ''));
-  if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
-  if (typeof wrapped !== 'string' || wrapped.length < 20) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (!cred || cred.user_id !== req.user.id || cred.id !== ticket.challenge) {
+    return res.status(403).json({ error: 'Falscher Passkey.' });
+  }
+  if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
   enableSelfCustody(req.user.id, cred.id, wrapped);
   res.json({ ok: true });
 });
@@ -329,7 +353,7 @@ walletRouter.post('/custody/enroll', (req, res) => {
   const { credentialId, wrapped } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
-  if (typeof wrapped !== 'string' || wrapped.length < 20) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
   try {
     enrollSelfCustodyDevice(req.user.id, cred.id, wrapped);
     res.json({ ok: true });

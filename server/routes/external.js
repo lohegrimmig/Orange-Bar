@@ -62,6 +62,7 @@ async function fetchMintlyChallenge(apiBase, address) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ address }),
+    signal: AbortSignal.timeout(10_000), // hängende App-API blockiert sonst den Login
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);

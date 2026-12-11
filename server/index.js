@@ -21,6 +21,7 @@ import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
 import { adminStatus } from './admin.js';
+import { securityHeaders } from './security-headers.js';
 import { trustProxyFromEnv, describeTrustProxy, proxyMisconfigWarning } from './client-ip.js';
 import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
@@ -31,6 +32,7 @@ app.disable('x-powered-by');
 const trustProxy = trustProxyFromEnv();
 app.set('trust proxy', trustProxy);
 app.use(proxyMisconfigWarning());
+app.use(securityHeaders());
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());

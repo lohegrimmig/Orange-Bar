@@ -35,6 +35,7 @@ ilfRouter.post('/shop-link/complete', requireAuth, async (req, res) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ address }),
+        signal: AbortSignal.timeout(10_000), // hängende App-API blockiert sonst den Login
       });
       const challengeBody = await challengeRes.json().catch(() => ({}));
       if (!challengeRes.ok || typeof challengeBody.nonce !== 'string') {
