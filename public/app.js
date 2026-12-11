@@ -1545,6 +1545,19 @@ async function createProject() {
   }
 }
 
+// ---------- Rückleitung nach Deep-Links (?pay / ?verify) ----------
+// `return` aus der URL wird nie direkt benutzt: Der Server prüft es gegen
+// ORANGE_ORIGINS, ORANGE_TRUSTED_APPS und die Origins des Projekts.
+function returnQuery(params) {
+  const ret = params.get('return');
+  return ret ? `?return=${encodeURIComponent(ret)}` : '';
+}
+
+function trustedReturnUrl(res) {
+  if (res.returnRejected) console.warn('[orange-bar] Rückleitungs-URL nicht freigegeben – keine Weiterleitung.');
+  return typeof res.returnUrl === 'string' ? res.returnUrl : null;
+}
+
 // ---------- In-Game-Zahlungsanfrage (?pay=<id>[&return=<url>]) ----------
 let payOrigin = null;
 let payReturnUrl = null;
@@ -1605,9 +1618,10 @@ async function maybeHandlePayRequest() {
   const params = new URLSearchParams(location.search);
   const id = params.get('pay');
   if (!id) return;
-  payReturnUrl = params.get('return'); // Redirect-Modus
   try {
-    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}`);
+    // Redirect-Modus: Rückleitungsziel prüft der Server (kein offener Redirect).
+    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}${returnQuery(params)}`);
+    payReturnUrl = trustedReturnUrl(pr);
     if (pr.status !== 'pending') {
       if (payReturnUrl) redirectBack(id, pr.status);
       return;
@@ -1866,9 +1880,9 @@ async function maybeHandleVerifyRequest() {
   const params = new URLSearchParams(location.search);
   const id = params.get('verify');
   if (!id) return;
-  verifyReturnUrl = params.get('return');
   try {
-    const vr = await api(`/api/verify/request/${encodeURIComponent(id)}`);
+    const vr = await api(`/api/verify/request/${encodeURIComponent(id)}${returnQuery(params)}`);
+    verifyReturnUrl = trustedReturnUrl(vr);
     if (vr.status !== 'pending') {
       if (verifyReturnUrl) redirectBackVerify(id, vr.status);
       return;

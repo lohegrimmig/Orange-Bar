@@ -38,6 +38,7 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 |---|---|---|
 | Ein Login-Secret für alle Apps, ohne Angabe der Ziel-App im HMAC | Wer das Secret einer App erbeutet, meldet sich bei allen Apps als beliebige Adresse an; Attestationen lassen sich zwischen Apps übertragen | App-Login v2: eigenes Secret pro App (`ORANGE_APP_LOGIN_SECRETS`), App-Origin im HMAC (`ob_aud`); v1 abschaltbar mit `ORANGE_APP_LOGIN_LEGACY=0`. Tests: `tests/app-login-v2.test.js`. Wirksam erst, wenn alle Apps umgestellt sind (siehe `docs/EXTERNAL_APP_LOGIN.md`, 4a) |
 | Erster registrierter Nutzer wurde Admin; `ORANGE_ADMIN_USERS` per Nutzername | Wer eine frisch deployte Instanz zuerst erreichte (bzw. den eingetragenen Namen zuerst registrierte), bekam das Admin-Flag. *Einordnung:* Seit dem Entfernen des Admin-Routers (Juli 2026) schaltet das Flag keine Server-Funktion frei – die Lücke war latent und hätte jede künftige Admin-Funktion geerbt | Keine Rechte mehr per Registrierung. Admin nur per `npm run admin -- grant <nutzer>` auf dem Server oder User-ID in `ORANGE_ADMIN_USERS`; zur Laufzeit ausgewertet (`server/admin.js`, `requireAdmin` für künftige Routen); Start-Warnung bei noch freien Nutzernamen. Tests: `tests/admin-bootstrap.test.js`, E2E |
+| Open Redirect über `?pay=…&return=…` und `?verify=…&return=…` | Weiterleitung von der Wallet-Domain auf beliebige Seiten (Phishing); bei bereits abgeschlossenen Anfragen sofort, ohne Klick | Server prüft `return` (`server/return-url.js`): nur absolute http(s)-URLs ohne Zugangsdaten an die eigenen Origins, `ORANGE_TRUSTED_APPS` oder die `allowed_origins` des Projekts. Die gespeicherte Anfrage-`origin` zählt bewusst nicht (Origin-Header ist außerhalb des Browsers fälschbar). Die App leitet nur an die geprüfte `returnUrl` weiter. Tests: `tests/return-url.test.js`, E2E |
 
 Zusätzlich behoben: Bei der Self-Custody-Aktivierung konnte der Seed für einen bereits
 gelöschten Passkey verschlüsselt werden (siehe `docs/CUSTODIAL.md`).
@@ -54,7 +55,6 @@ einplanen.
 | Punkt | Risiko | Vorschlag |
 |---|---|---|
 | `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session lässt sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Passkey-Schritt verlangen und prüfen, dass der Blob zum Schlüssel passt (z. B. Signatur mit dem entschlüsselten Schlüssel) |
-| Open Redirect über `?pay=…&return=…` und `verifyReturnUrl` | Weiterleitung von der Wallet-Domain auf beliebige Seiten (Phishing) | Rückleitung nur an Origins aus `projects.allowed_origins` bzw. `ORANGE_TRUSTED_APPS` |
 | Kein `trust proxy` | Hinter einem Reverse-Proxy teilen sich alle Nutzer ein Rate-Limit → Login per Bot blockierbar | `app.set('trust proxy', 1)`; für mehrere Instanzen ein gemeinsamer Store |
 | Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich; viele `innerHTML`-Zuweisungen | `helmet`, strikte CSP, `frame-ancestors 'none'`, `textContent` statt `innerHTML` |
 | Login-Attest in der URL (`ob_attest`) | Landet in History, Logs und Referrer | Fragment (`#`) oder Code-Austausch per Backchannel |
@@ -84,6 +84,7 @@ einplanen.
 - [ ] Master-Key rotiert, falls der Mintly-Login vor v1.2.4 ohne eigenes Secret lief
 - [ ] Admins geprüft: `npm run admin -- list` (bestehende Flags aus der alten Erster-Nutzer-Regel bleiben erhalten); in `ORANGE_ADMIN_USERS` User-IDs statt Nutzernamen
 - [ ] Bestehende Wallets geprüft: `address` passt zum gespeicherten `public_key`
+- [ ] Spiele im Redirect-Modus haben ihre Origin im Projekt (oder in `ORANGE_TRUSTED_APPS`) eingetragen
 - [ ] Spiele/Integrationen prüfen `ob_digest` zusätzlich on-chain (Empfänger, Betrag)
 - [ ] Facilitator-Clients senden `X-Payment-Nonce` und `X-Payment-Signature`
 - [ ] HTTPS mit HSTS am Reverse-Proxy; Security-Header ergänzt, solange die App sie nicht selbst setzt
@@ -94,7 +95,7 @@ einplanen.
 ## 5. Tests
 
 ```bash
-npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js und tests/admin-bootstrap.test.js
+npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js, tests/admin-bootstrap.test.js und tests/return-url.test.js
 npm run test:e2e     # Browser-E2E, Custodial-Modus (inkl. Umstieg auf Self-Custody per PRF)
 npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besitznachweis)
 ```

@@ -12,7 +12,7 @@
 
 ---
 
-## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap
+## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect
 
 **In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
 
@@ -22,7 +22,8 @@
 - Reference verifiers for app backends (Node and Python, no dependencies): [contrib/app-login-verify/](contrib/app-login-verify/).
 - ILF bridge (`contrib/ilf-mintly-bridge/ilf.js`) uses the same logic – deploy it together with the server.
 - **Admin bootstrap:** the first registered user no longer becomes admin automatically. Admins come only from `npm run admin -- grant <username|user-id>` on the server (`list`, `revoke`) or from `ORANGE_ADMIN_USERS`, preferably with user IDs. Admin status is evaluated at runtime, so removing an entry from the env revokes it. The server warns at startup about usernames in `ORANGE_ADMIN_USERS` that are not registered yet, because whoever registers such a name first would become admin. Existing flags are kept – check them with `npm run admin -- list`. (The flag currently unlocks no server function; the fix closes a latent gap before new admin features inherit it.)
-- Tests: 126 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`); E2E 35/35 and 36/36.
+- **No more open redirect:** `?pay=…&return=…` and `?verify=…&return=…` used to accept any target – the wallet domain could be abused for phishing redirects, even without a click for requests that were already closed. The server now checks `return` (`GET /api/pay/request/:id?return=…` returns `returnUrl` or `returnRejected`), and the app only redirects to that checked URL. Allowed: the wallet's own origins, `ORANGE_TRUSTED_APPS`, and the allowed origins of the request's project. **Games using redirect mode** without a project or with an empty origin list must set their origin there; otherwise the user stays in the wallet (popup mode is unaffected). Service worker cache v18.
+- Tests: 133 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`); E2E 36/36 and 37/37.
 
 **Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
 
@@ -449,7 +450,14 @@ The SDK creates a payment request via `POST /api/pay/request` and returns the re
 In redirect mode, call `await ob.checkReturn()` when the game page loads — it reads the
 result from the URL, fetches the final status, and cleans up the URL. Payment requests
 can also be **declined** in Orange-Bar; in redirect mode the user then returns with
-`ob_status=rejected`. A clickable demo (popup **and** redirect) lives at
+`ob_status=rejected`.
+
+**Return target must be allowlisted (since v1.2.5):** the wallet only redirects back to
+origins in the project's allowed origins (`projectId` + allowed origins set in the
+barkeeper area), in `ORANGE_TRUSTED_APPS`, or to the wallet itself. Any other `return`
+is ignored and the user stays in the wallet; popup mode (`postMessage`) is unaffected.
+
+A clickable demo (popup **and** redirect) lives at
 [`/demo/game.html`](public/demo/game.html).
 
 ```js

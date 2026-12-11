@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { insertPayRequest, getPayRequest, updatePayRequestStatus, getProject, now } from '../db.js';
 import { isValidAddress } from '../wallet.js';
 import { originAllowed } from '../projects.js';
+import { returnUrlFields } from '../return-url.js';
 
 export const payRouter = Router();
 
@@ -51,6 +52,8 @@ payRouter.get('/request/:id', (req, res) => {
     projectId: pr.project_id || null,
     status: expired ? 'expired' : pr.status,
     txDigest: pr.tx_digest,
+    // ?return=… wird hier geprüft; die App leitet nur an returnUrl weiter.
+    ...returnUrlFields(req, pr.project_id ? getProject.get(pr.project_id) : null),
   });
 });
 

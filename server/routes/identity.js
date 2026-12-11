@@ -27,6 +27,7 @@ import { getUserDid, issueDemoAgeCredential, ensureInstanceIssuer } from '../ide
 import { verifyCredentialJwt } from '../identity/vc.js';
 import { evaluateAndGrant, policyCheck, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
 import { originAllowed } from '../projects.js';
+import { returnUrlFields } from '../return-url.js';
 
 export const identityRouter = Router();
 export const verifyRouter = Router();
@@ -59,6 +60,7 @@ verifyRouter.get('/request/:id', (req, res) => {
   res.json({
     id: vr.id, projectId: vr.project_id, policy: vr.policy_id,
     origin: vr.origin, status: expired ? 'expired' : vr.status,
+    ...returnUrlFields(req, getProject.get(vr.project_id)),
   });
 });
 

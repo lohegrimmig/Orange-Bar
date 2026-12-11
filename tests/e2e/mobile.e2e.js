@@ -472,6 +472,36 @@ const android = await newDevice(DEVICES.android);
     await shot(page, 'android-03-redirect-return');
   });
 
+  await check('Kein Open Redirect: fremdes return-Ziel wird ignoriert', async () => {
+    const mk = () => page.evaluate(async (addr) => {
+      const r = await fetch('/api/pay/request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: addr, amountNanos: '100000000', memo: 'Phish' }),
+      });
+      return r.json();
+    }, '0x' + 'ab'.repeat(32));
+    const evil = 'https://boese.example/login';
+    // 1) Bereits abgelehnte Anfrage: früher sofortige Weiterleitung ohne Klick.
+    const done = await mk();
+    await page.evaluate((id) => fetch(`/api/pay/request/${id}/reject`, { method: 'POST' }), done.id);
+    await page.goto(`/?pay=${done.id}&return=${encodeURIComponent(evil)}`);
+    await page.waitForTimeout(1500);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    // 2) Offene Anfrage ablehnen: kein Zurück-Button, keine Weiterleitung.
+    const open = await mk();
+    await page.goto(`/?pay=${open.id}&return=${encodeURIComponent(evil)}`);
+    await page.waitForSelector('#btn-pay-reject');
+    assert(!(await page.$('#btn-pay-back-app')), 'Zurück-Button für fremdes Ziel angezeigt');
+    await page.click('#btn-pay-reject');
+    await page.waitForTimeout(2500);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    // 3) Server meldet das Ziel als abgelehnt.
+    const r = await page.evaluate(async ([id, ret]) =>
+      (await fetch(`/api/pay/request/${id}?return=${encodeURIComponent(ret)}`)).json(), [open.id, evil]);
+    assert(r.returnUrl === null && r.returnRejected === true, JSON.stringify(r));
+    await page.goto(`${BASE}/demo/game.html`); // Folge-Test erwartet die Spielseite
+  });
+
   await check('SDK checkReturn() liefert null ohne ob_pay-Parameter', async () => {
     const r = await page.evaluate(async () => {
       const ob = new OrangeBar(location.origin);
