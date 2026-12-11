@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { ENCRYPTED_COLUMNS, PLAIN_BLOB_COLUMNS, rotateMasterKey, encryptWith, fingerprint } from '../server/lib/key-rotation.js';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT_DIR = fileURLToPath(new URL('..', import.meta.url));
+const ROOT_IMPORT = new URL('..', import.meta.url).href;
 const KEY_A = 'a1'.repeat(32);
 const KEY_B = 'b2'.repeat(32);
 const dir = mkdtempSync(join(tmpdir(), 'ob-rot-'));
@@ -16,7 +18,7 @@ const dbPath = join(dir, 'orange.db');
 
 function runModule(code, env) {
   const file = join(dir, `step-${Math.random().toString(36).slice(2)}.mjs`);
-  writeFileSync(file, code.replaceAll('@ROOT@', ROOT));
+  writeFileSync(file, code.replaceAll('@ROOT@', ROOT_IMPORT));
   return spawnSync(process.execPath, [file], {
     env: { ...process.env, ORANGE_DB_PATH: dbPath, ORANGE_MASTER_KEY_FILE: join(dir, 'master.key'), ORANGE_DISABLE_WATCHER: '1', NODE_ENV: '', ...env },
     encoding: 'utf8',
@@ -77,9 +79,13 @@ describe('Master-Key-Rotation', () => {
     const tables = new Set(Object.keys(before).map((k) => k.split(':')[0]));
     assert.deepEqual([...tables].sort(), ENCRYPTED_COLUMNS.map((c) => `${c.table}.${c.column}`).sort(), 'Seed deckt alle Spalten ab');
 
-    const out = execFileSync(process.execPath, ['scripts/rotate-master-key.mjs', '--new', KEY_B, '--db', dbPath, '--yes'], {
-      cwd: ROOT, env: { ...process.env, ORANGE_MASTER_KEY: KEY_A, ORANGE_MASTER_KEY_FILE: join(dir, 'master.key') }, encoding: 'utf8',
+    const rot = spawnSync(process.execPath, ['scripts/rotate-master-key.mjs', '--new', KEY_B, '--db', dbPath, '--yes'], {
+      cwd: ROOT_DIR,
+      env: { ...process.env, ORANGE_MASTER_KEY: KEY_A, ORANGE_MASTER_KEY_FILE: join(dir, 'master.key') },
+      encoding: 'utf8',
     });
+    assert.equal(rot.status, 0, rot.stderr || rot.stdout);
+    const out = rot.stdout;
     assert.match(out, /7 Werte neu verschlüsselt|Werte neu verschlüsselt/);
     assert.ok(readdirSync(dir).some((f) => f.includes('pre-rotation')), 'Backup fehlt');
 
