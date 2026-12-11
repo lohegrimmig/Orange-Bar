@@ -65,8 +65,8 @@ verifyRouter.get('/request/:id', (req, res) => {
   });
 });
 
-// Nutzer lehnt ab.
-verifyRouter.post('/request/:id/reject', (req, res) => {
+// Nutzer lehnt ab – nur angemeldet (wie bei Zahlungsanfragen).
+verifyRouter.post('/request/:id/reject', requireAuth, (req, res) => {
   const vr = getVerifyRequest.get(req.params.id);
   if (!vr) return res.status(404).json({ error: 'Anfrage nicht gefunden.' });
   if (vr.status === 'pending') updateVerifyRequestStatus.run('rejected', vr.id);

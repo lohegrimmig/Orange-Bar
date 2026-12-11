@@ -129,6 +129,23 @@ kennt, die Logins ab.
 
 ---
 
+## 4b. Login-Parameter im Fragment (seit v1.2.5, opt-in pro App)
+
+In der Query (`?ob_attest=…`) landet die Attestation in Server- und Proxy-Logs der App, in
+der Browser-History und ggf. im `Referer`. Im Fragment (`#ob_attest=…`) nicht: Browser
+senden das Fragment nie an einen Server.
+
+- Wallet: App-Origin in `ORANGE_APP_LOGIN_FRAGMENT` eintragen (kommagetrennt). Gilt für
+  `/api/auth/external` und die ILF-Bridge, für Login, Custodial-Signatur und Payout.
+- App: Parameter im Frontend aus `location.hash` lesen, sofort mit
+  `history.replaceState` entfernen und per POST ans Backend geben. Helfer:
+  `orangeBarParamsFromUrl(href)` (Node) bzw. `params_from_url(url)` (Python) in
+  `contrib/app-login-verify/` lesen Query **und** Fragment – dieselbe App funktioniert also
+  vor und nach der Umstellung.
+- Reihenfolge wie bei v2: erst die App, dann die Wallet. Schritt-für-Schritt: `docs/SECURITY.md`, 3.1.
+
+---
+
 ## 5. Frontend-Tipp (SPA)
 
 Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL erst nach Confirm bereinigen.
@@ -143,6 +160,7 @@ Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL e
 | `ORANGE_MINTLY_LOGIN_SECRET` | Orange-Bar + App-Backend (v1, gemeinsam; ≥ 32 Zeichen, ≠ Master-Key) – auslaufend |
 | `ORANGE_APP_LOGIN_SECRETS` | Orange-Bar: `origin=secret,…`; jede App kennt nur ihr eigenes Secret (v2) |
 | `ORANGE_APP_LOGIN_LEGACY` | Orange-Bar: `0` = kein v1 mehr (Standard `1`) |
+| `ORANGE_APP_LOGIN_FRAGMENT` | Orange-Bar: Apps, die die `ob_*`-Parameter im Fragment bekommen (4b) |
 | `ORANGE_RP_ID` / `ORANGE_ORIGINS` | WebAuthn |
 
 ---

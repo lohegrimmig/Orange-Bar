@@ -3,7 +3,7 @@
 // /verify prüft die Antwort des Authenticators (Face ID, Fingerabdruck …).
 // Optional folgt nach dem Passkey-Login ein TOTP-Schritt (2FA).
 import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -21,8 +21,8 @@ import {
 } from '../db.js';
 import { createWalletForUser, getAddress } from '../wallet.js';
 import { createSession, destroySession, requireAuth } from '../session.js';
-import { verifyTotp } from '../totp.js';
-import { decrypt } from '../crypto.js';
+import { useTotpCode } from '../totp-use.js';
+import { deriveSubkey } from '../crypto.js';
 
 export const authRouter = Router();
 
@@ -40,6 +40,12 @@ function takeChallenge(id, kind) {
   deleteChallenge.run(row.id); // Einmal-Verwendung
   if (row.expires_at < now()) return null;
   return row;
+}
+
+const PLACEHOLDER_KEY = deriveSubkey('login-placeholder');
+function placeholderCredential(username) {
+  const id = createHmac('sha256', PLACEHOLDER_KEY).update(username).digest().subarray(0, 16).toString('base64url');
+  return { id, transports: ['internal', 'hybrid'] };
 }
 
 function publicUser(user) {
@@ -151,11 +157,14 @@ authRouter.post('/login/options', async (req, res) => {
   let allowCredentials;
   if (username) {
     const user = getUserByName.get(username);
-    if (!user) return res.status(404).json({ error: 'Unbekannter Nutzername.' });
-    allowCredentials = getCredentialsByUser.all(user.id).map((c) => ({
-      id: c.id,
-      transports: JSON.parse(c.transports || '[]'),
-    }));
+    // Unbekannter Name: gleiche Antwortform wie bei echten Konten (deterministischer
+    // Platzhalter-Passkey) statt 404 – sonst ließen sich Nutzernamen abfragen.
+    allowCredentials = user
+      ? getCredentialsByUser.all(user.id).map((c) => ({
+        id: c.id,
+        transports: JSON.parse(c.transports || '[]'),
+      }))
+      : [placeholderCredential(username)];
   }
   const options = await generateAuthenticationOptions({
     rpID: config.rpId,
@@ -235,8 +244,7 @@ authRouter.post('/login/2fa', (req, res) => {
     deleteChallenge.run(row.id);
     return res.status(400).json({ error: '2FA ist für dieses Konto nicht aktiv.' });
   }
-  const secret = decrypt(user.totp_secret).toString('utf8');
-  if (!verifyTotp(secret, code)) {
+  if (!useTotpCode(user, code)) {
     const attempts = (JSON.parse(row.payload || '{}').attempts || 0) + 1;
     if (attempts >= 5) {
       deleteChallenge.run(row.id);

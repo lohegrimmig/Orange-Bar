@@ -21,11 +21,15 @@ import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
 import { adminStatus } from './admin.js';
+import { checkMasterKey } from './key-check.js';
 import { securityHeaders } from './security-headers.js';
 import { trustProxyFromEnv, describeTrustProxy, proxyMisconfigWarning } from './client-ip.js';
 import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+// Falscher Master-Key → sofort abbrechen statt später überall Entschlüsselungsfehler.
+const keyCheck = checkMasterKey();
+
 const app = express();
 app.disable('x-powered-by');
 // Echte Client-IP hinter nginx/Caddy/Docker – sonst teilen sich alle Nutzer ein Rate-Limit.
@@ -183,6 +187,7 @@ app.listen(...listenArgs, () => {
     logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
   }
   logAdminStatus();
+  if (keyCheck.status === 'recorded-existing') console.log('[orange-bar] Master-Key-Fingerabdruck gespeichert (Bestandsdaten) – ab jetzt wird ein falscher Key beim Start erkannt.');
   console.log(`[orange-bar] Trust proxy: ${describeTrustProxy(trustProxy)}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);

@@ -424,7 +424,15 @@ async function login() {
     const { challengeId, options } = await api('/api/auth/login/options', { username });
     // Kein PRF im Login-Get: manche Passkeys ohne hmac-secret scheitern sonst komplett.
     // Wallet-Setup (falls nötig) läuft über btn-wallet-setup mit frischem User-Gesture.
-    const response = await getPasskeyAssertion(options);
+    let response;
+    try {
+      response = await getPasskeyAssertion(options);
+    } catch (err) {
+      // Der Server verrät nicht mehr, ob ein Name existiert – bei Name + Abbruch daher
+      // auf beide Ursachen hinweisen.
+      if (username && err?.name === 'NotAllowedError') throw new Error(t('login.noPasskey'));
+      throw err;
+    }
     const result = await api('/api/auth/login/verify', { challengeId, response });
     if (result.twoFactorRequired) {
       sessionStorage.setItem('ob_2fa_ticket', result.ticket);

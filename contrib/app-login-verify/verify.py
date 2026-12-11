@@ -14,9 +14,20 @@ import hashlib
 import hmac
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 
 APP_LOGIN_V2_PREFIX = "orange-bar-app-login-v2"
+
+
+def params_from_url(url):
+    """ob_*-Parameter aus Query UND Fragment (#…) einer vollständigen URL."""
+    p = urlsplit(url)
+    out = {}
+    for part in (p.query, p.fragment):
+        for k, v in parse_qsl(part, keep_blank_values=True):
+            if k.startswith("ob_"):
+                out[k] = v
+    return out
 
 
 def _origin(url):

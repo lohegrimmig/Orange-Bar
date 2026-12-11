@@ -325,6 +325,17 @@ const MIGRATIONS = [
   ALTER TABLE facilitator_receipts ADD COLUMN nonce TEXT;
   ALTER TABLE facilitator_receipts ADD COLUMN payer TEXT;
   `,
+  // v14: TOTP-Replay-Schutz – zuletzt akzeptierter Zeitschritt; ein Code gilt nur einmal.
+  `
+  ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+  `,
+  // v15: Instanz-Metadaten, u. a. Fingerabdruck des Master-Keys (falscher Key → Start bricht ab).
+  `
+  CREATE TABLE IF NOT EXISTS instance_meta (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+  );
+  `,
 ];
 
 function migrate() {
@@ -353,7 +364,11 @@ export const listUsers = db.prepare(`
   FROM users u LEFT JOIN wallets w ON w.user_id = u.id
   ORDER BY u.created_at DESC LIMIT 200`);
 export const setUserNetwork = db.prepare('UPDATE users SET network = ? WHERE id = ?');
-export const setUserTotp = db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = ? WHERE id = ?');
+export const setUserTotp = db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = ?, totp_last_step = NULL WHERE id = ?');
+// Atomar: nur ein Zeitschritt NACH dem zuletzt akzeptierten zählt (changes === 1).
+export const consumeTotpStep = db.prepare(
+  'UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)'
+);
 
 // --- Credentials ---
 export const insertCredential = db.prepare(`
@@ -650,3 +665,7 @@ export function cleanupExpired() {
   // Abgelaufene Agent-Tokens soft-revoken (Audit bleibt).
   db.prepare('UPDATE agent_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND expires_at < ?').run(t, t);
 }
+
+// --- Instanz-Metadaten ---
+export const getMeta = db.prepare('SELECT v FROM instance_meta WHERE k = ?');
+export const setMeta = db.prepare('INSERT INTO instance_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v');

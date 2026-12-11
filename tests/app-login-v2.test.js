@@ -14,7 +14,7 @@ process.env.ORANGE_DISABLE_WATCHER = '1';
 
 const lib = await import('../server/lib/mintlyShopLink.js');
 const { mintLoginAttestation } = await import('../server/routes/external.js');
-const { verifyOrangeBarLogin } = await import('../contrib/app-login-verify/verify.mjs');
+const { verifyOrangeBarLogin, orangeBarParamsFromUrl } = await import('../contrib/app-login-verify/verify.mjs');
 
 const CARDFORGE = 'https://mintlylab.com';
 const BRIDGE = 'https://bridge.example';
@@ -28,6 +28,7 @@ function env({ perApp = `${CARDFORGE}=${SECRET_CF},${BRIDGE}=${SECRET_BR}`, shar
   if (shared == null) delete process.env.ORANGE_MINTLY_LOGIN_SECRET; else process.env.ORANGE_MINTLY_LOGIN_SECRET = shared;
   if (legacy == null) delete process.env.ORANGE_APP_LOGIN_LEGACY; else process.env.ORANGE_APP_LOGIN_LEGACY = legacy;
   delete process.env.ORANGE_ILF_LOGIN_SECRET;
+  delete process.env.ORANGE_APP_LOGIN_FRAGMENT;
 }
 const params = (url) => Object.fromEntries(new URL(url).searchParams);
 
@@ -166,4 +167,43 @@ print(json.dumps([
   assert.equal(out[0].ok, true, JSON.stringify(out[0]));
   assert.equal(out[0].version, 2);
   assert.equal(out[1].error, 'falsche Audience');
+});
+
+describe('Fragment-Modus (ORANGE_APP_LOGIN_FRAGMENT)', () => {
+  test('Parameter landen im #-Teil, Query bleibt unverändert', () => {
+    env();
+    process.env.ORANGE_APP_LOGIN_FRAGMENT = `${CARDFORGE}`;
+    const url = new URL(lib.buildAppLoginRedirect(`${CARDFORGE}/cb?keep=1`, { address: ADDRESS, nonce: 'f1', exp: 2_000_000_000 }));
+    assert.equal(url.search, '?keep=1');
+    assert.equal(url.searchParams.get('ob_attest'), null, 'Attest nicht in der Query');
+    const p = orangeBarParamsFromUrl(url.href);
+    assert.equal(p.ob_aud, CARDFORGE);
+    assert.equal(verifyOrangeBarLogin(p, { appOrigin: CARDFORGE, secretV2: SECRET_CF }).ok, true);
+    // andere Apps unverändert in der Query
+    const other = new URL(lib.buildAppLoginRedirect(`${BRIDGE}/cb`, { address: ADDRESS, nonce: 'f2', exp: 2_000_000_000 }));
+    assert.equal(other.hash, '');
+    assert.ok(other.searchParams.get('ob_attest'));
+  });
+
+  test('Upstream-Pfad (external.js) und vorhandenes Fragment', () => {
+    env();
+    process.env.ORANGE_APP_LOGIN_FRAGMENT = `${BRIDGE}/`;
+    const url = new URL(lib.setLoginParams(new URL(`${BRIDGE}/app#/login`), { ob_login: '1', ob_address: ADDRESS }).href);
+    assert.equal(url.hash, `#/login&ob_login=1&ob_address=${ADDRESS}`);
+  });
+
+  test('Python-Helfer liest Query und Fragment', (t) => {
+    let py = null;
+    for (const cmd of ['python3', 'python']) {
+      try { execFileSync(cmd, ['--version'], { stdio: 'ignore' }); py = cmd; break; } catch { /* nächster */ }
+    }
+    if (!py) return t.skip('kein Python installiert');
+    const out = execFileSync(py, ['-I', '-c', `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from verify import params_from_url
+print(json.dumps(params_from_url("https://a.example/cb?ob_login=1&x=2#ob_nonce=n&ob_exp=5")))`,
+    join(process.cwd(), 'contrib', 'app-login-verify')]).toString();
+    assert.deepEqual(JSON.parse(out), { ob_login: '1', ob_nonce: 'n', ob_exp: '5' });
+  });
 });

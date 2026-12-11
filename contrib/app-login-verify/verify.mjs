@@ -1,5 +1,6 @@
 // Referenz-Prüfung des Orange-Bar-App-Logins für App-Backends (Node ≥ 18, ohne Abhängigkeiten).
 // In die eigene App kopieren. Ablauf und Hintergrund: docs/EXTERNAL_APP_LOGIN.md.
+// Parameter aus Query oder Fragment: orangeBarParamsFromUrl(href).
 //
 //   const r = verifyOrangeBarLogin(req.query, {
 //     appOrigin: 'https://mintlylab.com',                // eigene Origin = erwartete Audience
@@ -12,6 +13,20 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const APP_LOGIN_V2_PREFIX = 'orange-bar-app-login-v2';
+
+/**
+ * ob_*-Parameter aus einer vollständigen URL – aus der Query UND dem Fragment (#…).
+ * Fragment-Modus (ORANGE_APP_LOGIN_FRAGMENT): Das Frontend liest location.hash und
+ * schickt die Werte per POST ans Backend, da der Browser das Fragment nie mitsendet.
+ */
+export function orangeBarParamsFromUrl(href) {
+  const url = new URL(href);
+  const out = {};
+  const take = (sp) => { for (const [k, v] of sp) if (k.startsWith('ob_')) out[k] = v; };
+  take(url.searchParams);
+  take(new URLSearchParams(url.hash.slice(1)));
+  return out;
+}
 
 function hmacHex(secret, payload) {
   return createHmac('sha256', secret).update(payload).digest('hex');

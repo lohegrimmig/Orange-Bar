@@ -329,7 +329,9 @@ const ios = await newDevice(DEVICES.iphone);
     const secret = (await page.textContent('#totp-secret')).trim();
     assert(/^[A-Z2-7]{16,}$/.test(secret), 'Secret unlesbar');
     await shot(page, 'iphone-06-2fa-setup');
-    await page.fill('#totp-code', totpCode(secret));
+    ios.totpSetupStep = Math.floor(Date.now() / 30000);
+    ios.totpSetupCode = totpCode(secret, ios.totpSetupStep);
+    await page.fill('#totp-code', ios.totpSetupCode);
     await page.click('#btn-totp-enable');
     await page.waitForFunction(
       (needle) => (document.querySelector('#totp-msg')?.textContent || '').includes(needle),
@@ -339,7 +341,7 @@ const ios = await newDevice(DEVICES.iphone);
     ios.totpSecret = secret;
   });
 
-  await check('Login verlangt 2FA-Code; falscher Code wird abgelehnt', async () => {
+  await check('Login verlangt 2FA-Code; falscher und wiederverwendeter Code werden abgelehnt', async () => {
     await page.click('#btn-logout');
     await page.waitForSelector('#view-auth:not(.hidden)');
     await page.fill('#username', 'admin-ios');
@@ -352,7 +354,14 @@ const ios = await newDevice(DEVICES.iphone);
     await page.waitForFunction(() =>
       document.querySelector('#totp-login-msg')?.textContent.includes('Falscher Code'));
 
-    await page.fill('#totp-login-code', totpCode(ios.totpSecret));
+    // Replay-Schutz: Der eben zur Einrichtung benutzte Code gilt kein zweites Mal.
+    await page.fill('#totp-login-code', ios.totpSetupCode);
+    await page.click('#btn-totp-login');
+    await page.waitForFunction(() =>
+      document.querySelector('#totp-login-msg')?.textContent.includes('Falscher Code'));
+
+    // Code des nächsten Zeitschritts (innerhalb der ±1-Toleranz) wird angenommen.
+    await page.fill('#totp-login-code', totpCode(ios.totpSecret, ios.totpSetupStep + 1));
     await page.click('#btn-totp-login');
     await page.waitForSelector('#view-wallet:not(.hidden)', { timeout: 15000 });
   });

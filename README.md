@@ -12,7 +12,7 @@
 
 ---
 
-## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect, trust proxy, security headers
+## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect, trust proxy, security headers, hardening
 
 **In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
 
@@ -27,9 +27,20 @@
 - **Security headers:** CSP with `script-src 'self'` (no inline JS; the demo script moved to `/demo/game.js`), `frame-ancestors 'none'` and `X-Frame-Options: DENY` against clickjacking, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS over HTTPS (`ORANGE_HSTS`, default 180 days, `0` = off) and `Cache-Control: no-store` for `/api`. No COOP (popup mode needs `window.opener`) and no CORP (games embed the SDK). Error messages and server values written via `innerHTML` are now escaped as well.
 - **Enabling self-custody requires the passkey:** `/api/wallet/custody/enable` (deletes the server key) needs a one-time ticket from the passkey-confirmed seed export, bound to user and passkey, valid 5 minutes. A stolen session alone can no longer brick a wallet. The app also checks that the encrypted seed can be decrypted again before the irreversible step.
 - **Dependencies:** `npm audit` 0 (was: `proxy-addr` critical – IP spoofing that would have affected `trust proxy`, `body-parser` and `qs` DoS); `qs` pinned via `overrides`. App API calls time out after 10 s.
-- Tests: 150 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`, +7 in `tests/trust-proxy.test.js`, +4 in `tests/security-headers.test.js`, +6 in `tests/custody-enable.test.js`); E2E 39/39 in both modes.
+- **More hardening:** TOTP codes are accepted exactly once (replay protection; the setup secret is stored encrypted too). `/login/options` no longer reveals whether a username exists. Rejecting pay/verify requests requires a session. The master key is never auto-generated in production (`NODE_ENV=production` / `ORANGE_REQUIRE_MASTER_KEY=1`) or over existing encrypted data, and a stored key fingerprint stops the server on a wrong key. New `npm run rotate-master-key`. Deploy workflow: pinned SSH host key (`DEPLOY_KNOWN_HOSTS`, required), DB backup and automatic rollback. Opt-in `ORANGE_APP_LOGIN_FRAGMENT` delivers login parameters in the URL fragment instead of the query. Still open, with step-by-step guidance in [docs/SECURITY.md](docs/SECURITY.md): switching apps to fragment mode, porting client fixes into the ILF fork, a shared passkey helper.
+- Tests: 166 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`, +7 in `tests/trust-proxy.test.js`, +4 in `tests/security-headers.test.js`, +6 in `tests/custody-enable.test.js`, +7 in `tests/hardening.test.js`, +6 in `tests/key-rotation.test.js`, +3 fragment-mode tests); E2E 39/39 in both modes.
 
 **Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
+
+### Upgrade notes for v1.2.5
+
+1. **ILF fork (wallet.mintlylab.com):** server fixes only apply once the files are taken over; client fixes (open redirect, custody ticket, CSP-compatible HTML) must also go into the fork's `app.js` – otherwise enabling self-custody fails there and the open redirect stays open. Checklist: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
+2. **Master key:** with `NODE_ENV=production` the server no longer starts without `ORANGE_MASTER_KEY` *and* without `data/master.key`. With `data/master.key` it starts but warns – move the key into a secret (SECURITY.md 4.3). The first start stores a key fingerprint; a wrong key later stops the start.
+3. **Deploy workflow:** requires the new secret `DEPLOY_KNOWN_HOSTS` (SECURITY.md 4.2); recommended `DEPLOY_DB_PATH` for backups.
+4. **Games in redirect mode** must have their origin in the project's allowed origins or `ORANGE_TRUSTED_APPS`.
+5. **Reverse proxy:** must append `X-Forwarded-For`; must not override the app's security headers.
+6. Check admins after the deploy: `npm run admin -- list`.
+7. Per-app login secrets and fragment mode are opt-in – migrate app by app (EXTERNAL_APP_LOGIN.md 4a/4b).
 
 ## v1.2.4 (December 2026) — Security fixes
 

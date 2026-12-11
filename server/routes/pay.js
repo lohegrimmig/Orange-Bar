@@ -7,6 +7,7 @@ import { insertPayRequest, getPayRequest, updatePayRequestStatus, getProject, no
 import { isValidAddress } from '../wallet.js';
 import { originAllowed } from '../projects.js';
 import { returnUrlFields } from '../return-url.js';
+import { requireAuth } from '../session.js';
 
 export const payRouter = Router();
 
@@ -57,8 +58,9 @@ payRouter.get('/request/:id', (req, res) => {
   });
 });
 
-// Nutzer lehnt eine Anfrage ab.
-payRouter.post('/request/:id/reject', (req, res) => {
+// Nutzer lehnt eine Anfrage ab – nur angemeldet (die App zeigt Anfragen erst nach dem
+// Login; das SDK lehnt nie selbst ab). Vorher konnte jeder mit der ID ablehnen.
+payRouter.post('/request/:id/reject', requireAuth, (req, res) => {
   const pr = getPayRequest.get(req.params.id);
   if (!pr) return res.status(404).json({ error: 'Anfrage nicht gefunden.' });
   if (pr.status === 'pending') updatePayRequestStatus.run('rejected', null, pr.id);

@@ -223,24 +223,44 @@ export function appLoginAttestation({ audienceOrigin, address, nonce, exp }) {
   return { attest, exp: String(exp), version, audience };
 }
 
+/**
+ * Apps, die die Login-Parameter im Fragment (#…) statt in der Query (?…) bekommen.
+ * Das Fragment schickt der Browser nie an den Server der App – die Attestation landet
+ * so weder in Server-/Proxy-Logs noch im Referer. Opt-in pro App, weil die App es
+ * lesen können muss (docs/EXTERNAL_APP_LOGIN.md, Abschnitt 4b).
+ */
+export function appLoginFragmentOrigins() {
+  return new Set(String(process.env.ORANGE_APP_LOGIN_FRAGMENT || '')
+    .split(',').map((o) => normalizeOrigin(o.trim())).filter(Boolean));
+}
+
+/** Hängt Login-Parameter an die Rückkehr-URL – als Query oder (opt-in) als Fragment. */
+export function setLoginParams(url, params) {
+  const entries = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]);
+  if (appLoginFragmentOrigins().has(url.origin)) {
+    const frag = new URLSearchParams(entries).toString();
+    url.hash = url.hash && url.hash !== '#' ? `${url.hash.slice(1)}&${frag}` : frag;
+  } else {
+    for (const [k, v] of entries) url.searchParams.set(k, v);
+  }
+  return url;
+}
+
 /** Redirect zur App mit Attestation; Audience = Origin der Rückkehr-URL. */
 export function buildAppLoginRedirect(returnUrl, { address, nonce, exp, extra = {} }) {
   const url = new URL(returnUrl);
   const { attest, version, audience } = appLoginAttestation({
     audienceOrigin: url.origin, address, nonce, exp,
   });
-  url.searchParams.set('ob_login', '1');
-  url.searchParams.set('ob_address', address);
-  url.searchParams.set('ob_nonce', nonce);
-  url.searchParams.set('ob_attest', attest);
-  url.searchParams.set('ob_exp', String(exp));
-  if (version === 2) {
-    url.searchParams.set('ob_attest_v', '2');
-    url.searchParams.set('ob_aud', audience);
-  }
-  for (const [k, v] of Object.entries(extra)) {
-    if (v != null && v !== '') url.searchParams.set(k, String(v));
-  }
+  setLoginParams(url, {
+    ob_login: '1',
+    ob_address: address,
+    ob_nonce: nonce,
+    ob_attest: attest,
+    ob_exp: String(exp),
+    ...(version === 2 ? { ob_attest_v: '2', ob_aud: audience } : {}),
+    ...extra,
+  });
   return url.toString();
 }
 

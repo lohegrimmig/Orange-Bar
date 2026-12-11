@@ -13,7 +13,7 @@ import {
 } from '../db.js';
 import { getAddress, signPersonalMessageForUser, isSelfCustody } from '../wallet.js';
 import { requireAuth } from '../session.js';
-import { appLoginAttestation } from '../lib/mintlyShopLink.js';
+import { appLoginAttestation, setLoginParams } from '../lib/mintlyShopLink.js';
 
 export const externalRouter = Router();
 externalRouter.use(requireAuth);
@@ -251,10 +251,7 @@ function buildRedirect(returnUrl, params) {
   try {
     const url = new URL(returnUrl);
     if (!/^https?:$/.test(url.protocol)) return null;
-    for (const [k, v] of Object.entries(params)) {
-      if (v != null) url.searchParams.set(k, v);
-    }
-    return url.toString();
+    return setLoginParams(url, params).toString(); // Query oder (ORANGE_APP_LOGIN_FRAGMENT) Fragment
   } catch {
     return null;
   }
