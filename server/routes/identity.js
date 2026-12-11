@@ -7,6 +7,7 @@
 // veröffentlicht sind. Bis dahin: did:key + instanzsignierte Demo-Credentials,
 // die auf Mainnet-Projekten abgelehnt werden.
 import { Router } from 'express';
+import { clientIp } from '../client-ip.js';
 import { randomUUID } from 'node:crypto';
 import {
   generateAuthenticationOptions,
@@ -93,7 +94,7 @@ identityRouter.get('/me', (req, res) => {
 // DEMO-Aussteller: Alters-Credential per Selbstauskunft (Geburtsdatum wird
 // NICHT gespeichert – nur die booleschen Flags landen im Credential).
 identityRouter.post('/demo-issue',
-  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `demo-issue:${req.ip}` }),
+  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `demo-issue:${clientIp(req)}` }),
   async (req, res) => {
     try {
       const meta = await issueDemoAgeCredential(req.user.id, req.body?.birthdate);

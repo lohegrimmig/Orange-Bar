@@ -21,11 +21,16 @@ import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
 import { adminStatus } from './admin.js';
+import { trustProxyFromEnv, describeTrustProxy, proxyMisconfigWarning } from './client-ip.js';
 import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by');
+// Echte Client-IP hinter nginx/Caddy/Docker – sonst teilen sich alle Nutzer ein Rate-Limit.
+const trustProxy = trustProxyFromEnv();
+app.set('trust proxy', trustProxy);
+app.use(proxyMisconfigWarning());
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
@@ -149,10 +154,12 @@ function logAdminStatus() {
   for (const id of unknownIds) console.warn(`[orange-bar] ⚠️  ORANGE_ADMIN_USERS: User-ID ${id} existiert nicht.`);
 }
 
-app.listen(config.port, () => {
+// ORANGE_BIND_HOST=127.0.0.1: nur über den lokalen Reverse-Proxy erreichbar.
+const listenArgs = process.env.ORANGE_BIND_HOST ? [config.port, process.env.ORANGE_BIND_HOST] : [config.port];
+app.listen(...listenArgs, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
-  console.log(`[orange-bar] Server hört auf Port ${config.port}`);
+  console.log(`[orange-bar] Server hört auf ${process.env.ORANGE_BIND_HOST || '*'}:${config.port}`);
   console.log(`[orange-bar] Version ${config.version} | Wallet-Modus: ${config.walletMode}`);
   if (!legal.configured && !local) {
     console.warn('[orange-bar] ⚠️  Rechtstexte nicht konfiguriert (ORANGE_LEGAL_NAME, E-Mail, Adresse).');
@@ -174,6 +181,7 @@ app.listen(config.port, () => {
     logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
   }
   logAdminStatus();
+  console.log(`[orange-bar] Trust proxy: ${describeTrustProxy(trustProxy)}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);
   if (local) {

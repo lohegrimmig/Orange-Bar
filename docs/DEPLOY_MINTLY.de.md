@@ -26,6 +26,7 @@ Oder manuell:
 ## 2. Typischer Deploy (manuell auf dem Server)
 
 Voraussetzung: Node.js (LTS), HTTPS vor dem Node-Prozess (nginx/Caddy/…), SQLite-Daten bleiben erhalten.
+Der Proxy muss die Client-IP in `X-Forwarded-For` anhängen (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`); ab v1.2.5 wertet die Wallet das für lokale Proxys automatisch aus (`ORANGE_TRUST_PROXY`, `ORANGE_BIND_HOST=127.0.0.1` empfohlen).
 
 ```bash
 cd /pfad/zu/Orange-Bar   # Installationsverzeichnis auf dem Server

@@ -1,6 +1,7 @@
 // Barkeeper-API: Projekte verwalten (eigene Gas Station, Pro-Nutzer-Limit)
 // und Endnutzer-Gas-Bezug. Alles session-gebunden.
 import { Router } from 'express';
+import { clientIp } from '../client-ip.js';
 import { requireAuth } from '../session.js';
 import { rateLimit } from '../ratelimit.js';
 import {
@@ -27,7 +28,7 @@ projectsRouter.get('/:id/public', (req, res) => {
 // die Projekt-Allowlist geprüft; hier genügt daher die Session des Nutzers.
 // Rate-Limit + Pro-Nutzer-Limit (race-sicher) verhindern Missbrauch.
 projectsRouter.post('/claim-gas',
-  rateLimit({ windowMs: 60_000, max: 20, key: (req) => `claim:${req.ip}` }),
+  rateLimit({ windowMs: 60_000, max: 20, key: (req) => `claim:${clientIp(req)}` }),
   requireAuth,
   async (req, res) => {
     const pr = getPayRequest.get(String(req.body?.payRequestId || ''));

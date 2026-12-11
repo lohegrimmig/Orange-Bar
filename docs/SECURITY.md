@@ -39,6 +39,7 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 | Ein Login-Secret für alle Apps, ohne Angabe der Ziel-App im HMAC | Wer das Secret einer App erbeutet, meldet sich bei allen Apps als beliebige Adresse an; Attestationen lassen sich zwischen Apps übertragen | App-Login v2: eigenes Secret pro App (`ORANGE_APP_LOGIN_SECRETS`), App-Origin im HMAC (`ob_aud`); v1 abschaltbar mit `ORANGE_APP_LOGIN_LEGACY=0`. Tests: `tests/app-login-v2.test.js`. Wirksam erst, wenn alle Apps umgestellt sind (siehe `docs/EXTERNAL_APP_LOGIN.md`, 4a) |
 | Erster registrierter Nutzer wurde Admin; `ORANGE_ADMIN_USERS` per Nutzername | Wer eine frisch deployte Instanz zuerst erreichte (bzw. den eingetragenen Namen zuerst registrierte), bekam das Admin-Flag. *Einordnung:* Seit dem Entfernen des Admin-Routers (Juli 2026) schaltet das Flag keine Server-Funktion frei – die Lücke war latent und hätte jede künftige Admin-Funktion geerbt | Keine Rechte mehr per Registrierung. Admin nur per `npm run admin -- grant <nutzer>` auf dem Server oder User-ID in `ORANGE_ADMIN_USERS`; zur Laufzeit ausgewertet (`server/admin.js`, `requireAdmin` für künftige Routen); Start-Warnung bei noch freien Nutzernamen. Tests: `tests/admin-bootstrap.test.js`, E2E |
 | Open Redirect über `?pay=…&return=…` und `?verify=…&return=…` | Weiterleitung von der Wallet-Domain auf beliebige Seiten (Phishing); bei bereits abgeschlossenen Anfragen sofort, ohne Klick | Server prüft `return` (`server/return-url.js`): nur absolute http(s)-URLs ohne Zugangsdaten an die eigenen Origins, `ORANGE_TRUSTED_APPS` oder die `allowed_origins` des Projekts. Die gespeicherte Anfrage-`origin` zählt bewusst nicht (Origin-Header ist außerhalb des Browsers fälschbar). Die App leitet nur an die geprüfte `returnUrl` weiter. Tests: `tests/return-url.test.js`, E2E |
+| Kein `trust proxy` | Hinter dem Reverse-Proxy teilten sich alle Nutzer ein Rate-Limit → Login/Registrierung per Bot für alle blockierbar | `trust proxy` mit sicherem Standard: X-Forwarded-For nur von lokalen Gegenübern (loopback, privat, Docker), sonst ignoriert – kein Fälschen, wenn Node direkt erreichbar ist. Anpassbar per `ORANGE_TRUST_PROXY`; IPv6 wird pro /64 begrenzt; einmalige Warnung, wenn ein Proxy-Header ankommt, aber nicht ausgewertet wird; `ORANGE_BIND_HOST` (`server/client-ip.js`). Tests: `tests/trust-proxy.test.js` |
 
 Zusätzlich behoben: Bei der Self-Custody-Aktivierung konnte der Seed für einen bereits
 gelöschten Passkey verschlüsselt werden (siehe `docs/CUSTODIAL.md`).
@@ -55,7 +56,6 @@ einplanen.
 | Punkt | Risiko | Vorschlag |
 |---|---|---|
 | `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session lässt sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Passkey-Schritt verlangen und prüfen, dass der Blob zum Schlüssel passt (z. B. Signatur mit dem entschlüsselten Schlüssel) |
-| Kein `trust proxy` | Hinter einem Reverse-Proxy teilen sich alle Nutzer ein Rate-Limit → Login per Bot blockierbar | `app.set('trust proxy', 1)`; für mehrere Instanzen ein gemeinsamer Store |
 | Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich; viele `innerHTML`-Zuweisungen | `helmet`, strikte CSP, `frame-ancestors 'none'`, `textContent` statt `innerHTML` |
 | Login-Attest in der URL (`ob_attest`) | Landet in History, Logs und Referrer | Fragment (`#`) oder Code-Austausch per Backchannel |
 
@@ -87,6 +87,7 @@ einplanen.
 - [ ] Spiele im Redirect-Modus haben ihre Origin im Projekt (oder in `ORANGE_TRUSTED_APPS`) eingetragen
 - [ ] Spiele/Integrationen prüfen `ob_digest` zusätzlich on-chain (Empfänger, Betrag)
 - [ ] Facilitator-Clients senden `X-Payment-Nonce` und `X-Payment-Signature`
+- [ ] Reverse-Proxy hängt die Client-IP an `X-Forwarded-For` an (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy: automatisch); Start-Log „Trust proxy“ prüfen; keine Warnung „X-Forwarded-For … nicht ausgewertet“ im Log; Node mit `ORANGE_BIND_HOST=127.0.0.1` oder per Firewall nur über den Proxy erreichbar
 - [ ] HTTPS mit HSTS am Reverse-Proxy; Security-Header ergänzt, solange die App sie nicht selbst setzt
 - [ ] `npm audit` geprüft (zuletzt: 3 Meldungen in Abhängigkeiten, noch nicht bewertet)
 
@@ -95,7 +96,7 @@ einplanen.
 ## 5. Tests
 
 ```bash
-npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js, tests/admin-bootstrap.test.js und tests/return-url.test.js
+npm test             # Unit-Tests inkl. tests/security-fixes.test.js tests/app-login-v2.test.js, tests/admin-bootstrap.test.js , tests/return-url.test.js und tests/trust-proxy.test.js
 npm run test:e2e     # Browser-E2E, Custodial-Modus (inkl. Umstieg auf Self-Custody per PRF)
 npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besitznachweis)
 ```
