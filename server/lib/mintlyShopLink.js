@@ -90,7 +90,10 @@ export function parseIlfReturnUrl(returnUrl, engineOrigin) {
   return parsed;
 }
 
-/** Wie server/routes/external.js — Adresse lower case im HMAC-Payload. */
+/**
+ * Legacy-Attestation (v1): HMAC über `<adresse lower case>:<nonce>:<exp>` mit dem
+ * gemeinsamen Secret. Enthält keine Ziel-App – nur noch für die Übergangszeit.
+ */
 export function buildShopLinkRedirect(returnUrl, address, nonce, exp, secret) {
   const attest = createHmac('sha256', secret)
     .update(`${String(address).toLowerCase()}:${nonce}:${exp}`)
@@ -102,6 +105,154 @@ export function buildShopLinkRedirect(returnUrl, address, nonce, exp, secret) {
   url.searchParams.set('ob_attest', attest);
   url.searchParams.set('ob_exp', String(exp));
   return url.toString();
+}
+
+// ---------------------------------------------------------------------------
+// App-Login v2: ein eigenes Secret pro App + Ziel-App (Audience) im HMAC.
+//
+// Mit EINEM gemeinsamen Secret kann jede App, die es kennt, gültige Logins für
+// jede Adresse bei allen anderen Apps erzeugen (die Nonce holt sie sich über deren
+// öffentlichen Challenge-Endpunkt). v2 trennt das: ORANGE_APP_LOGIN_SECRETS ordnet
+// jeder App-Origin ein eigenes Secret zu, und die Origin steht mit im HMAC.
+//
+//   ORANGE_APP_LOGIN_SECRETS=https://mintlylab.com=<secret>,https://bridge.example=<secret>
+//
+// Payload v2 (Zeilen mit \n getrennt):
+//   orange-bar-app-login-v2
+//   <audience = Origin der Rückkehr-URL>
+//   <adresse lower case>
+//   <nonce>
+//   <exp unix>
+// Redirect-Parameter zusätzlich: ob_attest_v=2, ob_aud=<audience>.
+// Apps ohne eigenen Eintrag bekommen weiter v1 mit dem gemeinsamen Secret, bis
+// ORANGE_APP_LOGIN_LEGACY=0 gesetzt ist. Siehe docs/EXTERNAL_APP_LOGIN.md.
+// ---------------------------------------------------------------------------
+
+export const APP_LOGIN_V2_PREFIX = 'orange-bar-app-login-v2';
+
+function normalizeOrigin(value) {
+  try {
+    const u = new URL(String(value).trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+function assertUsableSecret(secret, label) {
+  const master = (process.env.ORANGE_MASTER_KEY || '').trim();
+  if (master && secret.toLowerCase() === master.toLowerCase()) {
+    throw new Error(`${label} darf nicht gleich ORANGE_MASTER_KEY sein.`);
+  }
+  if (secret.length < 32) {
+    throw new Error(`${label} ist zu kurz (mindestens 32 Zeichen).`);
+  }
+}
+
+/**
+ * Liest ORANGE_APP_LOGIN_SECRETS ("origin=secret,origin=secret") und prüft:
+ * gültige Origins, keine Duplikate, jedes Secret ≥ 32 Zeichen, ≠ Master-Key,
+ * paarweise verschieden und verschieden vom gemeinsamen Legacy-Secret.
+ * @returns {Map<string, string>} Origin → Secret
+ */
+export function appLoginSecretsFromEnv() {
+  const raw = (process.env.ORANGE_APP_LOGIN_SECRETS || '').trim();
+  const map = new Map();
+  if (!raw) return map;
+  for (const entry of raw.split(',').map((e) => e.trim()).filter(Boolean)) {
+    // Origins enthalten nie "=", Secrets (z. B. base64) schon → am ERSTEN "=" trennen.
+    const m = entry.match(/^(https?:\/\/[^=\s]+)=(.+)$/);
+    if (!m) throw new Error(`ORANGE_APP_LOGIN_SECRETS: Eintrag "${entry.slice(0, 40)}…" hat nicht das Format origin=secret.`);
+    const origin = normalizeOrigin(m[1]);
+    if (!origin || origin !== m[1].replace(/\/+$/, '')) {
+      throw new Error(`ORANGE_APP_LOGIN_SECRETS: "${m[1]}" ist keine reine Origin (https://host[:port]).`);
+    }
+    if (map.has(origin)) throw new Error(`ORANGE_APP_LOGIN_SECRETS: ${origin} ist doppelt eingetragen.`);
+    const secret = m[2].trim();
+    assertUsableSecret(secret, `Login-Secret für ${origin}`);
+    map.set(origin, secret);
+  }
+  const seen = new Set();
+  const legacy = (process.env.ORANGE_MINTLY_LOGIN_SECRET || process.env.ORANGE_ILF_LOGIN_SECRET || '').trim();
+  for (const [origin, secret] of map) {
+    if (seen.has(secret)) throw new Error(`ORANGE_APP_LOGIN_SECRETS: ${origin} nutzt dasselbe Secret wie eine andere App.`);
+    if (legacy && secret === legacy) {
+      throw new Error(`ORANGE_APP_LOGIN_SECRETS: ${origin} nutzt das gemeinsame Legacy-Secret – pro App ein neues erzeugen.`);
+    }
+    seen.add(secret);
+  }
+  return map;
+}
+
+/** Legacy (v1) mit gemeinsamem Secret erlaubt? Standard: ja, bis ORANGE_APP_LOGIN_LEGACY=0. */
+export function legacyAppLoginAllowed() {
+  return (process.env.ORANGE_APP_LOGIN_LEGACY || '1').trim() !== '0';
+}
+
+/**
+ * Wählt Verfahren und Secret für eine Ziel-App.
+ * @returns {{ version: 2, secret: string, audience: string } | { version: 1, secret: string, audience: string }}
+ */
+export function resolveAppLoginSecret(audienceOrigin) {
+  const audience = normalizeOrigin(audienceOrigin);
+  if (!audience) throw new Error('Ungültige Ziel-App für den Login.');
+  const perApp = appLoginSecretsFromEnv().get(audience);
+  if (perApp) return { version: 2, secret: perApp, audience };
+  if (!legacyAppLoginAllowed()) {
+    throw new Error(`Für ${audience} ist kein eigenes Login-Secret konfiguriert (ORANGE_APP_LOGIN_SECRETS).`);
+  }
+  return { version: 1, secret: mintlyLoginSecretFromEnv(), audience };
+}
+
+/** HMAC-Payload v2 – Apps müssen exakt diesen String nachbauen. */
+export function appLoginPayloadV2({ audience, address, nonce, exp }) {
+  return [APP_LOGIN_V2_PREFIX, audience, String(address).toLowerCase(), String(nonce), String(exp)].join('\n');
+}
+
+/**
+ * Erzeugt die Login-Attestation für eine Ziel-App (v2 mit eigenem Secret, sonst v1).
+ * @returns {{ attest: string, exp: string, version: 1|2, audience: string }}
+ */
+export function appLoginAttestation({ audienceOrigin, address, nonce, exp }) {
+  const { version, secret, audience } = resolveAppLoginSecret(audienceOrigin);
+  const payload = version === 2
+    ? appLoginPayloadV2({ audience, address, nonce, exp })
+    : `${String(address).toLowerCase()}:${nonce}:${exp}`;
+  const attest = createHmac('sha256', secret).update(payload).digest('hex');
+  return { attest, exp: String(exp), version, audience };
+}
+
+/** Redirect zur App mit Attestation; Audience = Origin der Rückkehr-URL. */
+export function buildAppLoginRedirect(returnUrl, { address, nonce, exp, extra = {} }) {
+  const url = new URL(returnUrl);
+  const { attest, version, audience } = appLoginAttestation({
+    audienceOrigin: url.origin, address, nonce, exp,
+  });
+  url.searchParams.set('ob_login', '1');
+  url.searchParams.set('ob_address', address);
+  url.searchParams.set('ob_nonce', nonce);
+  url.searchParams.set('ob_attest', attest);
+  url.searchParams.set('ob_exp', String(exp));
+  if (version === 2) {
+    url.searchParams.set('ob_attest_v', '2');
+    url.searchParams.set('ob_aud', audience);
+  }
+  for (const [k, v] of Object.entries(extra)) {
+    if (v != null && v !== '') url.searchParams.set(k, String(v));
+  }
+  return url.toString();
+}
+
+/** Für den Start-Log: welche vertrauten Apps nutzen noch das gemeinsame Secret? */
+export function appLoginStatus(trustedOrigins = []) {
+  const perApp = appLoginSecretsFromEnv();
+  const origins = [...new Set(trustedOrigins.map(normalizeOrigin).filter(Boolean))];
+  return {
+    perApp: origins.filter((o) => perApp.has(o)),
+    legacy: origins.filter((o) => !perApp.has(o)),
+    legacyAllowed: legacyAppLoginAllowed(),
+  };
 }
 
 export async function fetchMintlyWalletChallenge(apiBase, address) {

@@ -17,7 +17,7 @@ Betreiber-Checkliste zusammen.
 | Agenten | Gehashte Bearer-Tokens mit Scopes, Limits, Allowlists; Ausgaben nur aus separater Agent-Station |
 | Facilitator (x402) | Verify-only; Beweis = Digest + Einmal-Nonce + Signatur des Tx-Absenders (v1.2.4) |
 | Server-Geheimnisse | AES-256-GCM mit `ORANGE_MASTER_KEY` für Wallet-, Stations- und TOTP-Schlüssel |
-| Externer App-Login | HMAC mit eigenem `ORANGE_MINTLY_LOGIN_SECRET`, nie dem Master-Key (v1.2.4) |
+| Externer App-Login | HMAC nie mit dem Master-Key (v1.2.4); v2: eigenes Secret pro App, App-Origin im HMAC (v1.2.5) |
 
 ---
 
@@ -31,6 +31,12 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 | 2 | `/api/wallet/tx/submit` setzte jede Zahlungsanfrage per beliebiger Tx auf `confirmed` | Spiel liefert Ware ohne Bezahlung aus (auch für fremde Anfragen) | Tx-Bytes werden in `/tx/build` an Anfrage und Nutzer gebunden und vor der Ausführung geprüft (`server/pay-binding.js`); Endzustände sind unveränderlich; NFT-Transfers erfüllen keine Anfrage |
 | 3 | Facilitator prüfte nur „irgendwann genug an `payTo` gezahlt“ | Front-Running fremder Zahlungen, Wiederverwenden alter Zahlungen, „Verbrennen“ fremder Belege über das öffentliche `/settle` | Einmal-Nonce + Signatur des Tx-Absenders + Tx jünger als Nonce; Nonce und Digest atomar verbraucht (`server/facilitator.js`) – **Breaking Change**, siehe `docs/FACILITATOR.md` |
 | 4 | Mintly-HMAC fiel ohne eigenes Secret auf `ORANGE_MASTER_KEY` zurück | Master-Key mit Drittanbieter geteilt | Kein Fallback; Secret Pflicht, ≥ 32 Zeichen, ≠ Master-Key (`mintlyLoginSecretFromEnv`) |
+
+### Behoben in v1.2.5
+
+| Lücke | Auswirkung vorher | Fix |
+|---|---|---|
+| Ein Login-Secret für alle Apps, ohne Angabe der Ziel-App im HMAC | Wer das Secret einer App erbeutet, meldet sich bei allen Apps als beliebige Adresse an; Attestationen lassen sich zwischen Apps übertragen | App-Login v2: eigenes Secret pro App (`ORANGE_APP_LOGIN_SECRETS`), App-Origin im HMAC (`ob_aud`); v1 abschaltbar mit `ORANGE_APP_LOGIN_LEGACY=0`. Tests: `tests/app-login-v2.test.js`. Wirksam erst, wenn alle Apps umgestellt sind (siehe `docs/EXTERNAL_APP_LOGIN.md`, 4a) |
 
 Zusätzlich behoben: Bei der Self-Custody-Aktivierung konnte der Seed für einen bereits
 gelöschten Passkey verschlüsselt werden (siehe `docs/CUSTODIAL.md`).
@@ -74,6 +80,7 @@ einplanen.
 
 - [ ] `ORANGE_MASTER_KEY` als Secret gesetzt (nicht die automatisch erzeugte `data/master.key`)
 - [ ] `ORANGE_MINTLY_LOGIN_SECRET` gesetzt, falls externer App-Login genutzt wird (≥ 32 Zeichen, ≠ Master-Key, gleicher Wert bei der App)
+- [ ] Jede App mit eigenem Secret in `ORANGE_APP_LOGIN_SECRETS`, danach `ORANGE_APP_LOGIN_LEGACY=0` und `ORANGE_MINTLY_LOGIN_SECRET` entfernt
 - [ ] Master-Key rotiert, falls der Mintly-Login vor v1.2.4 ohne eigenes Secret lief
 - [ ] `ORANGE_ADMIN_USERS` gesetzt und die erste Registrierung nach dem Deploy selbst durchgeführt
 - [ ] Bestehende Wallets geprüft: `address` passt zum gespeicherten `public_key`
@@ -87,7 +94,7 @@ einplanen.
 ## 5. Tests
 
 ```bash
-npm test             # Unit-Tests inkl. tests/security-fixes.test.js
+npm test             # Unit-Tests inkl. tests/security-fixes.test.js und tests/app-login-v2.test.js
 npm run test:e2e     # Browser-E2E, Custodial-Modus (inkl. Umstieg auf Self-Custody per PRF)
 npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besitznachweis)
 ```

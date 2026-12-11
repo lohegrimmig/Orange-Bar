@@ -12,6 +12,19 @@
 
 ---
 
+## v1.2.5 (Dezember 2026) — Eigenes Login-Secret pro App
+
+**Kurz:** Der externe App-Login (HMAC-Attestation im Non-Custodial-Modus) nutzte **ein** Secret für alle Apps, und die Attestation sagte nicht, für welche App sie gilt. Wer das Secret einer App erbeutete, konnte sich bei allen Apps als beliebige Adresse anmelden. v1.2.5 bringt **Login v2**: Jede App hat ein eigenes Secret, und die App-Origin (Audience) steht im HMAC.
+
+- Neu: `ORANGE_APP_LOGIN_SECRETS=https://app-a=secret,https://app-b=secret`. Dort eingetragene Apps bekommen v2 (`ob_attest_v=2`, `ob_aud`), alle anderen weiter v1 mit `ORANGE_MINTLY_LOGIN_SECRET` – das Update bricht also nichts.
+- Neu: `ORANGE_APP_LOGIN_LEGACY=0` schaltet v1 ab, sobald alle Apps umgestellt sind.
+- Beim Start loggt der Server, welche vertrauten Apps noch das gemeinsame Secret nutzen.
+- Referenz-Verifier für App-Backends (Node und Python, ohne Abhängigkeiten): [contrib/app-login-verify/](contrib/app-login-verify/).
+- ILF-Bridge (`contrib/ilf-mintly-bridge/ilf.js`) nutzt dieselbe Logik – zusammen mit dem Server deployen.
+- Tests: 120 Unit-Tests (+12 in `tests/app-login-v2.test.js`, inkl. Gegenprobe mit dem Python-Verifier); E2E 34/34 und 35/35.
+
+**Umstellung, App für App (Reihenfolge wichtig):** 1. App prüft v2 mit ihrem neuen Secret und nimmt v1 vorerst weiter an; 2. `origin=secret` auf der Wallet eintragen; 3. testen, dann v1 in der App entfernen; 4. wenn alle Apps umgestellt sind: `ORANGE_APP_LOGIN_LEGACY=0` und das gemeinsame Secret löschen. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (Abschnitt 4a).
+
 ## v1.2.4 (Dezember 2026) — Security-Fixes
 
 **Kurz:** Ein Security-Review hat vier kritische Lücken gefunden. Alle sind behoben und mit Regressionstests abgesichert (`tests/security-fixes.test.js`, 22 Tests). Dazu kommen ein App-Fix bei der Self-Custody-Aktivierung, verständlichere Fehlermeldungen und ein E2E-Test, der jetzt auch den Non-Custodial-Modus vollständig prüft. **Vor dem Update die Upgrade-Hinweise unten lesen** – es gibt einen Breaking Change und eine Pflicht-Variable. Sicherheitsmodell, Details und die noch offenen Review-Punkte: **[docs/SECURITY.md](docs/SECURITY.md)**.

@@ -20,7 +20,7 @@ import { legalRouter } from './routes/legal.js';
 import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
-import { mintlyLoginSecretFromEnv } from './lib/mintlyShopLink.js';
+import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -114,6 +114,31 @@ if (process.env.ORANGE_DISABLE_WATCHER !== '1') {
   startBalanceWatcher(Number(process.env.ORANGE_WATCH_INTERVAL_MS || 30_000));
 }
 
+/** Start-Log: welche vertrauten Apps nutzen schon ein eigenes Login-Secret (v2)? */
+function logAppLoginStatus(trustedOrigins) {
+  let status;
+  try {
+    status = appLoginStatus(trustedOrigins);
+  } catch (err) {
+    console.warn(`[orange-bar] ⚠️  ORANGE_APP_LOGIN_SECRETS ungültig – App-Login per eigenem Secret deaktiviert: ${err.message}`);
+    return;
+  }
+  if (status.perApp.length) {
+    console.log(`[orange-bar] App-Login v2 (eigenes Secret): ${status.perApp.join(', ')}`);
+  }
+  if (!status.legacy.length) return;
+  if (!status.legacyAllowed) {
+    console.warn(`[orange-bar] ⚠️  Kein eigenes Login-Secret, Legacy aus (ORANGE_APP_LOGIN_LEGACY=0) – Login gesperrt für: ${status.legacy.join(', ')}`);
+    return;
+  }
+  try {
+    mintlyLoginSecretFromEnv();
+    console.warn(`[orange-bar] ⚠️  App-Login noch mit gemeinsamem Secret (v1, ohne Audience): ${status.legacy.join(', ')} – siehe docs/EXTERNAL_APP_LOGIN.md`);
+  } catch (err) {
+    console.warn(`[orange-bar] ⚠️  Externer App-Login (HMAC) deaktiviert für ${status.legacy.join(', ')}: ${err.message}`);
+  }
+}
+
 app.listen(config.port, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
@@ -135,11 +160,8 @@ app.listen(config.port, () => {
     console.log('[orange-bar] Non-Custodial-Modus (Standard): Server signiert keine Nutzer-Transaktionen.');
   }
   if (!config.custodialMode && config.trustedAppOrigins.length) {
-    try {
-      mintlyLoginSecretFromEnv();
-    } catch (err) {
-      console.warn(`[orange-bar] ⚠️  Externer App-Login (HMAC) deaktiviert: ${err.message}`);
-    }
+    // Upstream-Apps (ORANGE_TRUSTED_APPS) + ILF-Engines (ORANGE_ILF_ENGINE_ORIGINS)
+    logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
   }
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);

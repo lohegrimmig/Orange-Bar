@@ -11,10 +11,9 @@ import {
   getCredentialById, getCredentialsByUser, updateCredentialCounter,
   insertChallenge, getChallenge, deleteChallenge, now,
 } from '../db.js';
-import { createHmac } from 'node:crypto';
 import { getAddress, signPersonalMessageForUser, isSelfCustody } from '../wallet.js';
 import { requireAuth } from '../session.js';
-import { mintlyLoginSecretFromEnv } from '../lib/mintlyShopLink.js';
+import { appLoginAttestation } from '../lib/mintlyShopLink.js';
 
 export const externalRouter = Router();
 externalRouter.use(requireAuth);
@@ -182,7 +181,7 @@ externalRouter.post('/login/confirm', async (req, res) => {
   // (gemeinsames Secret ORANGE_MINTLY_LOGIN_SECRET). Custodial: Ed25519-Signatur.
   if (isSelfCustody(req.user.id)) {
     try {
-      const { attest, exp } = mintLoginAttestation(address, nonce);
+      const { attest, exp, version, audience } = mintLoginAttestation(address, nonce, appReturnUrl);
       const displayName = req.user.display_name || req.user.username || '';
       return res.json({
         ok: true,
@@ -191,12 +190,15 @@ externalRouter.post('/login/confirm', async (req, res) => {
         nonce,
         attest,
         exp,
+        attestVersion: version,
+        audience,
         redirect: buildRedirect(appReturnUrl, {
           ob_login: '1',
           ob_address: address,
           ob_nonce: nonce,
           ob_attest: attest,
           ob_exp: exp,
+          ...(version === 2 ? { ob_attest_v: '2', ob_aud: audience } : {}),
           ob_display_name: displayName,
         }),
       });
@@ -227,14 +229,21 @@ externalRouter.post('/login/confirm', async (req, res) => {
   }
 });
 
-/** Mintly-Login ohne Server-Seed: HMAC über address:nonce:exp. */
-export function mintLoginAttestation(address, nonce) {
-  // Bewusst KEIN Fallback auf ORANGE_MASTER_KEY: das Secret wird mit der App geteilt.
-  const secret = mintlyLoginSecretFromEnv();
+/**
+ * App-Login ohne Server-Seed: HMAC-Attestation für die Ziel-App (Origin der
+ * Rückkehr-URL). v2 mit eigenem Secret pro App aus ORANGE_APP_LOGIN_SECRETS und
+ * Audience im Payload; sonst (Übergang) v1 mit dem gemeinsamen Secret.
+ * Bewusst KEIN Fallback auf ORANGE_MASTER_KEY. Siehe server/lib/mintlyShopLink.js.
+ */
+export function mintLoginAttestation(address, nonce, appReturnUrl) {
   const exp = now() + 120;
-  const payload = `${String(address).toLowerCase()}:${nonce}:${exp}`;
-  const attest = createHmac('sha256', secret).update(payload).digest('hex');
-  return { attest, exp: String(exp) };
+  let audienceOrigin;
+  try {
+    audienceOrigin = new URL(appReturnUrl).origin;
+  } catch {
+    throw new Error('Rückleitungs-URL ungültig.');
+  }
+  return appLoginAttestation({ audienceOrigin, address, nonce, exp });
 }
 
 function buildRedirect(returnUrl, params) {

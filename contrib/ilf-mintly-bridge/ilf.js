@@ -6,9 +6,8 @@ import { getAddress } from '../wallet.js';
 import { marketPayload } from '../ilf-marketplace.js';
 import {
   resolveShopLink,
-  buildShopLinkRedirect,
+  buildAppLoginRedirect,
   fetchMintlyWalletChallenge,
-  mintlyLoginSecretFromEnv,
   parseIlfReturnUrl,
 } from '../lib/mintlyShopLink.js';
 
@@ -49,13 +48,9 @@ ilfRouter.post('/shop-link/complete', requireAuth, async (req, res) => {
     }
 
     const exp = Math.floor(Date.now() / 1000) + 120;
-    const redirect = buildShopLinkRedirect(
-      link.returnHref,
-      address,
-      nonce,
-      exp,
-      mintlyLoginSecretFromEnv(),
-    );
+    // v2 (eigenes Secret pro App + Audience) sobald für die Ziel-App in
+    // ORANGE_APP_LOGIN_SECRETS eingetragen, sonst übergangsweise v1.
+    const redirect = buildAppLoginRedirect(link.returnHref, { address, nonce, exp });
     res.json({ redirect, address });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Verknüpfung fehlgeschlagen.' });

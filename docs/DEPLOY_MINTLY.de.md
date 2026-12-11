@@ -67,6 +67,7 @@ fehlt das Secret oder es ist zu kurz bzw. gleich dem Master-Key.
 ### Checkliste Update auf v1.2.4
 
 - [ ] `ORANGE_MINTLY_LOGIN_SECRET` auf Wallet-Server und Mintly-Backend gesetzt (gleicher Wert)
+- [ ] Empfohlen ab v1.2.5: eigenes Secret für Mintly in `ORANGE_APP_LOGIN_SECRETS` (v2, Ablauf in `docs/EXTERNAL_APP_LOGIN.md`, 4a)
 - [ ] Bei bisher fehlendem Secret: Master-Key-Rotation eingeplant
 - [ ] Mintly-Backend und ILF-Bridge: Logins weiter mit HMAC über `<adresse lower case>:<nonce>:<exp>` – Format unverändert
 - [ ] Facilitator-Nutzer informiert: Beweise brauchen jetzt Nonce + Signatur (siehe `docs/FACILITATOR.md`)

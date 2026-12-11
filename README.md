@@ -12,6 +12,19 @@
 
 ---
 
+## v1.2.5 (December 2026) — Per-app login secrets
+
+**In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
+
+- New: `ORANGE_APP_LOGIN_SECRETS=https://app-a=secret,https://app-b=secret`. Apps listed there get v2 (`ob_attest_v=2`, `ob_aud`); all others keep getting v1 with `ORANGE_MINTLY_LOGIN_SECRET`, so nothing breaks on update.
+- New: `ORANGE_APP_LOGIN_LEGACY=0` disables v1 once every app is migrated.
+- At startup the server logs which trusted apps still use the shared secret.
+- Reference verifiers for app backends (Node and Python, no dependencies): [contrib/app-login-verify/](contrib/app-login-verify/).
+- ILF bridge (`contrib/ilf-mintly-bridge/ilf.js`) uses the same logic – deploy it together with the server.
+- Tests: 120 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier); E2E 34/34 and 35/35.
+
+**Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
+
 ## v1.2.4 (December 2026) — Security fixes
 
 **In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable. Security model, details and the review findings that are still open: **[docs/SECURITY.md](docs/SECURITY.md)** (German, with English summary).
