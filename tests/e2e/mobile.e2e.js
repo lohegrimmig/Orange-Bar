@@ -24,7 +24,9 @@ const BASE = `http://localhost:${PORT}`;
 const SHOTS = process.env.SCREENSHOT_DIR || '';
 // E2E nutzt standardmäßig Custodial, weil der virtuelle WebAuthn-Authenticator oft kein PRF hat.
 // Non-Custodial-Logik wird in tests/wallet-mode.test.js geprüft. OB_E2E_CUSTODIAL=0 erzwingt Non-Custodial-E2E.
-const E2E_CUSTODIAL = process.env.OB_E2E_CUSTODIAL !== '0';
+// Modus: Standard custodial; Non-Custodial per `--non-custodial` (plattformunabhängig,
+// auch PowerShell) oder OB_E2E_CUSTODIAL=0.
+const E2E_CUSTODIAL = process.env.OB_E2E_CUSTODIAL !== '0' && !process.argv.includes('--non-custodial');
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const DEVICES = {
@@ -50,11 +52,22 @@ const DEVICES = {
 
 function findChromium() {
   if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const localAppData = process.env.LOCALAPPDATA || '';
   const candidates = [
     '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome',
-  ];
+    // Windows (Chrome oder Edge – beide Chromium mit CDP-WebAuthn)
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    localAppData && join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    // macOS
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ].filter(Boolean);
   for (const c of candidates) if (existsSync(c)) return c;
+  if (process.platform === 'win32') throw new Error('Chrome/Edge nicht gefunden – CHROMIUM_PATH setzen.');
   try {
     const glob = execSync('ls -d /opt/pw-browsers/chromium-*/chrome-linux/chrome 2>/dev/null | head -1')
       .toString().trim();
@@ -123,6 +136,8 @@ async function newDevice(device) {
       protocol: 'ctap2', transport: 'internal',
       hasResidentKey: true, hasUserVerification: true,
       isUserVerified: true, automaticPresenceSimulation: true,
+      // PRF (hmac-secret): ohne das kann der Non-Custodial-Modus kein Wallet anlegen.
+      hasPrf: true,
     },
   });
   return { context, page, cdp };
@@ -277,11 +292,11 @@ const ios = await newDevice(DEVICES.iphone);
     await page.fill('#send-amount', '0.001');
     await page.click('#btn-send');
     await page.waitForFunction(
-      ([confirming, sending]) => {
+      ([confirming, sending, building, checking, submitting]) => {
         const txt = document.querySelector('#send-msg')?.textContent || '';
-        return txt && !txt.includes(confirming) && !txt.includes(sending);
+        return txt && ![confirming, sending, building, checking, submitting].some((x) => txt.includes(x));
       },
-      [t('send.confirming'), t('send.sending')],
+      [t('send.confirming'), t('send.sending'), t('sc.building'), t('pay.check'), t('sc.submitting')],
       { timeout: 30000 }
     );
     const msg = await page.textContent('#send-msg');
@@ -354,6 +369,7 @@ const ios = await newDevice(DEVICES.iphone);
         protocol: 'ctap2', transport: 'usb',
         hasResidentKey: true, hasUserVerification: true,
         isUserVerified: true, automaticPresenceSimulation: true,
+        hasPrf: true, // verbleibt nach dem Entfernen-Test als einziger Passkey
       },
     });
     page.once('dialog', (d) => d.accept('iPad')); // Name-Prompt
@@ -534,10 +550,12 @@ console.log('\n— Härtetests (API) —');
   });
 
   await check('Ungültige Zieladresse wird abgelehnt (400)', async () => {
-    const r = await ios.page.evaluate(async () => (await fetch('/api/wallet/tx/prepare', {
+    // Custodial: Server bereitet vor (tx/prepare); Non-Custodial: Server baut nur Bytes (tx/build).
+    const path = E2E_CUSTODIAL ? '/api/wallet/tx/prepare' : '/api/wallet/tx/build';
+    const r = await ios.page.evaluate(async (p) => (await fetch(p, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'iota', to: 'nicht-hex', amountNanos: '1' }),
-    })).status);
+    })).status, path);
     assert(r === 400, `Erwartet 400, war ${r}`);
   });
 
@@ -626,10 +644,16 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
 
   const prfWorks = await page.evaluate(async () => {
     try {
+      // Nur die Passkeys dieses Kontos anbieten: der virtuelle Authenticator hält
+      // nach den Geräte-Tests mehrere discoverable Credentials, ohne allowCredentials
+      // würde Chrome eine Kontoauswahl zeigen und get() hängt bzw. bricht ab.
+      const { credentials } = await (await fetch('/api/wallet/custody')).json();
+      const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: crypto.getRandomValues(new Uint8Array(32)),
           userVerification: 'required',
+          allowCredentials: credentials.map((c) => ({ type: 'public-key', id: b64u(c.id) })),
           extensions: { prf: { eval: { first: new TextEncoder().encode('probe') } } },
         },
       });

@@ -1175,7 +1175,9 @@ async function onSelfCustodyToggle() {
 
     // 2) PRF-Geheimnis vom Passkey holen und Seed damit verschlüsseln.
     setMsg($('#sc-msg'), t('sc.wrapping'), true);
-    const out = await getPrfOutput(state.credentials?.map((c) => c.id) || []);
+    // Genau den Passkey nehmen, mit dem gerade bestätigt wurde: keine Kontoauswahl
+    // bei mehreren Passkeys, und nie ein (evtl. inzwischen gelöschter) aus dem Cache.
+    const out = await getPrfOutput([assertion.id]);
     if (!out) { toggle.checked = false; return setMsg($('#sc-msg'), t('sc.noprf')); }
     const seed = hexToBytes(seedHex);
     const wrapped = await wrapSeed(seed, out.prf);
