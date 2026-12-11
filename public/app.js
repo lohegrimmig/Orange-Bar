@@ -1,28 +1,29 @@
 // Orange-Bar App-Logik: Passkey-Auth (+ optionale 2FA), Wallet, Senden mit
 // Passkey-Bestätigung, NFTs, Aktivität, Netzwerk-Umschalter, Admin-Gas-Station
 // und In-Game-Zahlungsanfragen (?pay=…).
-import { passkeySupported, createPasskey, getPasskeyAssertion } from './webauthn-client.js';
-import { LANGS, detectLang, setLang, getLang, t, applyI18n } from './i18n.js';
-import { getPrfOutput, wrapSeed, unwrapSeed, prfMaybeSupported } from './prf.js';
-import { signIotaTransactionBytes, signIotaPersonalMessageBytes, hexToBytes } from './iota-sign.js';
-import { obUrl } from './ob-path.js';
+import { passkeySupported, createPasskey, getPasskeyAssertion } from '/webauthn-client.js';
+import { LANGS, detectLang, setLang, getLang, t, applyI18n } from '/i18n.js';
+import {
+  getPrfOutput, wrapSeed, unwrapSeed, prfMaybeSupported, deriveSeedFromPrf, probePrfSupport,
+  withPrfEval, prfFromExtensionResults,
+} from '/prf.js';
+import {
+  signIotaTransactionBytes, hexToBytes, addressFromSeed, publicKeyFromSeed,
+  signPersonalMessage, walletSetupMessage,
+} from '/iota-sign.js';
+import { obUrl } from '/ob-path.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
-const show = (el, on = true) => el.classList.toggle('hidden', !on);
+const show = (el, on = true) => el?.classList.toggle('hidden', !on);
 
 const NANOS = 1_000_000_000n;
 
-/** In fremdem iframe (ILF-Portal): Storage Access + Partitioned-Cookies (Server: ORANGE_SESSION_CROSS_SITE). */
-async function ensureEmbedStorageAccess() {
-  if (window.self === window.top) return;
-  if (!document.requestStorageAccess) return;
-  try {
-    if (await document.hasStorageAccess()) return;
-    await document.requestStorageAccess();
-  } catch {
-    /* Nutzer hat abgelehnt oder Browser nutzt CHIPS ohne SAA */
-  }
+/** Nutzerfreundliche, übersetzte Meldung für Sendefehler. */
+function sendErrorMessage(err) {
+  if (err?.name === 'NotAllowedError') return t('send.confirmCancelled');
+  if (err?.code === 'insufficient-balance') return t('send.insufficient');
+  return err?.message || String(err);
 }
 
 async function api(path, body, method, signal) {
@@ -34,7 +35,11 @@ async function api(path, body, method, signal) {
     signal,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Fehler ${res.status}`);
+    if (data.code) err.code = data.code; // maschinenlesbar, z. B. für übersetzte Meldungen
+    throw err;
+  }
   return data;
 }
 
@@ -72,84 +77,6 @@ function toast(text) {
   toastTimer = setTimeout(() => show(el, false), 2600);
 }
 
-/** Async-Clipboard ist im fremden iframe ohne `clipboard-write` und auf
- *  unsicheren Origins gesperrt. Dann bleibt nur der Auswahl-Fallback,
- *  solange die Nutzeraktion noch gilt. */
-function clipboardWriteAllowed() {
-  if (!window.isSecureContext || !navigator.clipboard?.writeText) return false;
-  // Auf der eigenen Seite die Async-Clipboard nutzen. Im fremden iframe
-  // (Portal) fehlt sie, bis das iframe `clipboard-write` erlaubt – Chrome
-  // meldet das über featurePolicy, nicht immer über permissionsPolicy.
-  if (window.self === window.top) return true;
-  const policy = document.permissionsPolicy || document.featurePolicy;
-  if (!policy || typeof policy.allowsFeature !== 'function') return true;
-  try { return policy.allowsFeature('clipboard-write'); }
-  catch { return true; }
-}
-
-let suppressCopyHook = false;
-
-function copyWithExecCommand(text) {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.setAttribute('readonly', '');
-  ta.style.position = 'fixed';
-  ta.style.top = '0';
-  ta.style.left = '0';
-  ta.style.width = '2em';
-  ta.style.height = '2em';
-  ta.style.padding = '0';
-  ta.style.border = 'none';
-  ta.style.outline = 'none';
-  ta.style.boxShadow = 'none';
-  ta.style.background = 'transparent';
-  ta.style.fontSize = '16px';
-  document.body.appendChild(ta);
-  ta.focus();
-  ta.select();
-  ta.setSelectionRange(0, text.length);
-  suppressCopyHook = true;
-  let ok = false;
-  try { ok = document.execCommand('copy'); }
-  catch { ok = false; }
-  finally {
-    suppressCopyHook = false;
-    ta.remove();
-  }
-  return ok;
-}
-
-async function copyText(text) {
-  const value = String(text || '').trim();
-  if (!value) throw new Error('empty');
-  if (clipboardWriteAllowed()) {
-    try {
-      await navigator.clipboard.writeText(value);
-      return;
-    } catch { /* Fallback, solange die Klick-Geste noch gilt */ }
-  }
-  if (!copyWithExecCommand(value)) throw new Error('copy failed');
-}
-
-function fullAddressFromSelection() {
-  const node = document.getSelection()?.anchorNode;
-  const el = node && (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
-  if (!el?.closest) return '';
-  if (el.closest('#addr-chip, #receive-address')) return String(state.address || '').trim();
-  const station = el.closest('.p-station');
-  return station ? station.textContent.trim() : '';
-}
-
-function selectVisibleAddress() {
-  const el = $('#pane-receive')?.classList.contains('hidden') ? $('#address') : $('#receive-address');
-  if (!el) return;
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  const sel = getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
-
 function renderQr(el, text) {
   try {
     const qr = window.qrcode(0, 'M'); // Version automatisch
@@ -157,48 +84,367 @@ function renderQr(el, text) {
     qr.make();
     el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   } catch {
-    el.innerHTML = `<code class="wrap small">${text}</code>`;
+    el.innerHTML = `<code class="wrap small">${escHtml(text)}</code>`;
   }
 }
 
 // ---------- Zustand ----------
-const state = { user: null, address: null, network: 'testnet', networks: ['testnet', 'devnet', 'mainnet'], selfCustody: false };
+const state = {
+  user: null, address: null, network: 'testnet', networks: ['testnet', 'devnet', 'mainnet'],
+  selfCustody: true, custodialMode: false, version: '',
+  prfSupported: null, prfChecking: false,
+  barkeeperCanCreate: true, barkeeperMode: 'open', barkeeperHasProjects: false,
+};
 
+function usesSelfCustodySigning() {
+  return state.selfCustody;
+}
+
+// Altkonto aus der Custodial-Zeit auf einem Non-Custodial-Server: Der Server
+// darf nicht mehr signieren, das Wallet kann aber noch nicht selbst signieren –
+// erst die Migration (Self-Custody-Toggle) macht es wieder sendefähig.
+function needsCustodyMigration() {
+  return !state.custodialMode && !state.selfCustody;
+}
+
+function applyModeUi() {
+  show($('#custodial-warn'), state.custodialMode);
+  show($('#non-custodial-note'), !state.custodialMode);
+  show($('#custodial-banner'), state.custodialMode);
+  const scRow = $('#sc-toggle')?.closest('.toggle-row');
+  if (scRow) show(scRow, state.custodialMode);
+  renderPrfStatus();
+  updateRegisterForPrf();
+}
+
+function updateRegisterForPrf() {
+  const btn = $('#btn-register');
+  if (!btn) return;
+  const block = !state.custodialMode && state.prfSupported === false;
+  btn.disabled = block;
+  btn.setAttribute('aria-disabled', block ? 'true' : 'false');
+}
+
+function renderPrfStatus() {
+  const box = $('#prf-status');
+  if (!box) return;
+  if (state.custodialMode || !passkeySupported()) {
+    show(box, false);
+    return;
+  }
+  show(box, true);
+  const icon = $('#prf-status-icon');
+  const title = $('#prf-status-title');
+  const detail = $('#prf-status-detail');
+  const alt = $('#prf-status-alt');
+  box.classList.remove('prf-status--ok', 'prf-status--no', 'prf-status--unknown', 'prf-status--checking');
+
+  if (state.prfChecking) {
+    box.classList.add('prf-status--checking');
+    if (icon) icon.textContent = '…';
+    if (title) title.textContent = t('prf.checking');
+    if (detail) detail.textContent = '';
+    if (alt) show(alt, false);
+    return;
+  }
+
+  if (state.prfSupported === true) {
+    box.classList.add('prf-status--ok');
+    if (icon) icon.textContent = '✓';
+    if (title) title.textContent = t('prf.ok.title');
+    if (detail) detail.textContent = t('prf.ok.detail');
+    if (alt) show(alt, false);
+  } else if (state.prfSupported === false) {
+    box.classList.add('prf-status--no');
+    if (icon) icon.textContent = '✗';
+    if (title) title.textContent = t('prf.no.title');
+    if (detail) detail.textContent = t('prf.no.detail');
+    if (alt) {
+      alt.innerHTML = t('prf.no.alt');
+      show(alt, true);
+    }
+  } else {
+    box.classList.add('prf-status--unknown');
+    if (icon) icon.textContent = '?';
+    if (title) title.textContent = t('prf.unknown.title');
+    if (detail) detail.textContent = t('prf.unknown.detail');
+    if (alt) {
+      alt.innerHTML = t('prf.no.alt');
+      show(alt, true);
+    }
+  }
+}
+
+async function refreshPrfStatus() {
+  if (state.custodialMode || !passkeySupported()) {
+    state.prfSupported = null;
+    state.prfChecking = false;
+    renderPrfStatus();
+    updateRegisterForPrf();
+    return;
+  }
+  state.prfChecking = true;
+  renderPrfStatus();
+  const result = await probePrfSupport();
+  state.prfSupported = result.supported;
+  state.prfChecking = false;
+  renderPrfStatus();
+  updateRegisterForPrf();
+}
+
+async function loadAppConfig() {
+  try {
+    const cfg = await api('/api/config');
+    state.custodialMode = !!cfg.custodialMode;
+    state.selfCustody = !state.custodialMode;
+    state.version = cfg.version || state.version;
+    state.barkeeperMode = cfg.barkeeperMode || 'open';
+    state.rpId = cfg.rpId || null;
+    applyModeUi();
+    applyBarkeeperUi();
+  } catch { /* Offline/Startup */ }
+}
+
+function renderLegalFooters(legal) {
+  const links = legal?.links || {
+    impressum: '/legal/impressum',
+    privacy: '/legal/datenschutz',
+    terms: '/legal/agb',
+  };
+  const op = legal?.configured && legal.operatorName
+    ? `<span class="legal-op">${escHtml(legal.operatorName)}</span> · `
+    : '';
+  const html = `${op}<a href="${links.impressum}">${t('legal.impressum')}</a> · `
+    + `<a href="${links.privacy}">${t('legal.privacy')}</a> · `
+    + `<a href="${links.terms}">${t('legal.terms')}</a>`;
+  for (const id of ['#legal-footer-auth', '#legal-footer-settings']) {
+    const el = $(id);
+    if (el) el.innerHTML = html;
+  }
+}
+
+function escHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function loadLegalFooter() {
+  try {
+    const legal = await api('/api/legal');
+    renderLegalFooters(legal);
+  } catch {
+    renderLegalFooters(null);
+  }
+}
+
+/** Pending Wallet-Setup wenn PRF nicht im ersten Passkey-Schritt kam (iOS braucht frischen Tap). */
+let pendingWalletSetup = null;
+
+function authErrorMessage(err) {
+  const msg = String(err?.message || err || '');
+  if (err?.name === 'NotAllowedError' || /cancel+ed|abgebrochen|not allowed|timed out/i.test(msg)) {
+    return t('common.cancelled');
+  }
+  return msg;
+}
+
+function prfOutFromCredResponse(response) {
+  const prf = prfFromExtensionResults(response?.clientExtensionResults);
+  if (!prf?.length) return null;
+  return { prf, credentialId: response.rawId || response.id };
+}
+
+/** Non-Custodial: Wallet per Passkey-PRF anlegen – Server erhält nie den Klartext-Seed. */
+async function setupNonCustodialWallet(credentialIds = [], existingPrf = null) {
+  if (!prfMaybeSupported()) throw new Error(t('sc.noprf'));
+  const out = existingPrf?.prf
+    ? {
+        prf: existingPrf.prf,
+        credentialId: existingPrf.credentialId || credentialIds[0],
+      }
+    : await getPrfOutput(credentialIds);
+  // Assertion ok, aber keine PRF-Bytes → dieser Passkey hat kein hmac-secret.
+  if (!out?.prf) throw new Error(t('sc.noprfPasskey'));
+  const seed = await deriveSeedFromPrf(out.prf);
+  const address = await addressFromSeed(seed);
+  const pub = await publicKeyFromSeed(seed);
+  const wrapped = await wrapSeed(seed, out.prf);
+  const pubB64 = btoa(String.fromCharCode(...new Uint8Array(pub)));
+  // Besitznachweis: Server registriert die Adresse nur mit gültiger Signatur.
+  const rpId = state.rpId || (await api('/api/config')).rpId;
+  const userId = state.user?.id || (await api('/api/auth/me')).user?.id;
+  const proofSignatureB64 = await signPersonalMessage(walletSetupMessage({ rpId, userId, address }), seed);
+  const setup = await api('/api/wallet/setup', {
+    credentialId: out.credentialId, address, wrapped, publicKeyB64: pubB64, proofSignatureB64,
+  });
+  seed.fill(0);
+  state.selfCustody = true;
+  return setup;
+}
+
+function hidePrfFailPanel() {
+  const panel = $('#prf-fail-panel');
+  if (panel) show(panel, false);
+  const qr = $('#prf-fail-qr');
+  if (qr) qr.innerHTML = '';
+}
+
+function showPrfFailPanel(messageKey) {
+  const panel = $('#prf-fail-panel');
+  if (!panel) return;
+  const title = $('#prf-fail-title');
+  const detail = $('#prf-fail-detail');
+  const phone = $('#prf-fail-phone');
+  if (title) title.textContent = t(messageKey);
+  if (detail) {
+    detail.textContent = messageKey === 'sc.noprfPasskey'
+      ? t('sc.noprf')
+      : '';
+    show(detail, !!detail.textContent);
+  }
+  if (phone) phone.textContent = t('sc.noprfPhoneHint');
+  const qr = $('#prf-fail-qr');
+  if (qr) {
+    try {
+      renderQr(qr, location.href.split('#')[0]);
+    } catch {
+      qr.innerHTML = '';
+    }
+  }
+  show(panel, true);
+}
+
+function abortWalletSetupForPrf(messageKey) {
+  pendingWalletSetup = null;
+  show($('#wallet-setup-step'), false);
+  setMsg($('#auth-msg'), t(messageKey));
+  showPrfFailPanel(messageKey);
+  renderPrfStatus();
+}
+
+async function finishAuth(result, existingPrf = null) {
+  if (result.custodialMode != null) state.custodialMode = !!result.custodialMode;
+  if (result.needsWalletSetup) {
+    const ids = result.credentialId ? [result.credentialId] : [];
+    // iOS: zweites credentials.get() ohne frischen Tap → NotAllowedError („Canceled“).
+    // PRF möglichst aus dem ersten Passkey-Schritt; sonst expliziter Button.
+    if (!existingPrf?.prf) {
+      // Bekannt ohne PRF: keinen zweiten Confirm-Button anbieten (Sackgasse).
+      if (!state.custodialMode && state.prfSupported === false) {
+        abortWalletSetupForPrf('sc.noprf');
+        return;
+      }
+      pendingWalletSetup = { result };
+      show($('#wallet-setup-step'), true);
+      setMsg($('#auth-msg'), t('wallet.tapSetup'), true);
+      return;
+    }
+    setMsg($('#auth-msg'), t('wallet.settingUp'), true);
+    const setup = await setupNonCustodialWallet(ids, existingPrf);
+    result.address = setup.address;
+    pendingWalletSetup = null;
+    show($('#wallet-setup-step'), false);
+  } else if (!result.address) {
+    try {
+      const s = await api('/api/wallet/summary');
+      result.address = s.address;
+    } catch { /* noch kein Wallet */ }
+  }
+  if (!result.address) {
+    setMsg($('#auth-msg'), t('wallet.missing'));
+    return;
+  }
+  if (!state.custodialMode) state.selfCustody = true;
+  enterWallet(result);
+}
+
+/** Zweiter Face-ID-Schritt mit frischem User-Gesture (iOS). */
+async function confirmWalletSetup() {
+  if (!pendingWalletSetup?.result) return;
+  const { result } = pendingWalletSetup;
+  setMsg($('#auth-msg'), t('wallet.settingUp'), true);
+  try {
+    const ids = result.credentialId ? [result.credentialId] : [];
+    const setup = await setupNonCustodialWallet(ids);
+    result.address = setup.address;
+    pendingWalletSetup = null;
+    show($('#wallet-setup-step'), false);
+    buzz(20);
+    if (!state.custodialMode) state.selfCustody = true;
+    enterWallet(result);
+  } catch (err) {
+    setMsg($('#auth-msg'), authErrorMessage(err));
+    // Nach PRF-Misserfolg Setup-UI schließen, damit nicht endlos „noch einmal“ steht.
+    if (err?.message === t('sc.noprf') || err?.message === t('sc.noprfPasskey')) {
+      pendingWalletSetup = null;
+      show($('#wallet-setup-step'), false);
+      showPrfFailPanel(err.message === t('sc.noprfPasskey') ? 'sc.noprfPasskey' : 'sc.noprf');
+      renderPrfStatus();
+    }
+  }
+}
 // ---------- Auth ----------
 async function register() {
   const username = $('#username').value.trim();
   setMsg($('#auth-msg'), '');
-  await ensureEmbedStorageAccess();
+  show($('#wallet-setup-step'), false);
+  hidePrfFailPanel();
+  if (!state.custodialMode && state.prfSupported === false) {
+    setMsg($('#auth-msg'), t('prf.blockRegister'));
+    showPrfFailPanel('sc.noprf');
+    return;
+  }
+  if (!state.custodialMode && !prfMaybeSupported()) {
+    setMsg($('#auth-msg'), t('sc.noprf'));
+    showPrfFailPanel('sc.noprf');
+    return;
+  }
   try {
     const { challengeId, options } = await api('/api/auth/register/options', { username });
-    const response = await createPasskey(options);
+    const pkOptions = state.custodialMode ? options : withPrfEval(options);
+    const response = await createPasskey(pkOptions);
+    const prfOut = prfOutFromCredResponse(response);
     const result = await api('/api/auth/register/verify', { challengeId, response });
     buzz(20);
-    enterWallet(result);
+    await finishAuth(result, prfOut);
   } catch (err) {
-    setMsg($('#auth-msg'), err.name === 'NotAllowedError' ? t('common.cancelled') : err.message);
+    setMsg($('#auth-msg'), authErrorMessage(err));
   }
 }
 
 async function login() {
   const username = $('#username').value.trim();
   setMsg($('#auth-msg'), '');
-  await ensureEmbedStorageAccess();
+  show($('#wallet-setup-step'), false);
+  hidePrfFailPanel();
   try {
     const { challengeId, options } = await api('/api/auth/login/options', { username });
-    const response = await getPasskeyAssertion(options);
+    // Kein PRF im Login-Get: manche Passkeys ohne hmac-secret scheitern sonst komplett.
+    // Wallet-Setup (falls nötig) läuft über btn-wallet-setup mit frischem User-Gesture.
+    let response;
+    try {
+      response = await getPasskeyAssertion(options);
+    } catch (err) {
+      // Der Server verrät nicht mehr, ob ein Name existiert – bei Name + Abbruch daher
+      // auf beide Ursachen hinweisen.
+      if (username && err?.name === 'NotAllowedError') throw new Error(t('login.noPasskey'));
+      throw err;
+    }
     const result = await api('/api/auth/login/verify', { challengeId, response });
     if (result.twoFactorRequired) {
-      // Zweiter Schritt: TOTP-Code
       sessionStorage.setItem('ob_2fa_ticket', result.ticket);
+      pendingWalletSetup = null;
       show($('#totp-login'), true);
       $('#totp-login-code').focus();
       return;
     }
     buzz(20);
-    enterWallet(result);
+    await finishAuth(result, null);
   } catch (err) {
-    setMsg($('#auth-msg'), err.name === 'NotAllowedError' ? t('common.cancelled') : err.message);
+    setMsg($('#auth-msg'), authErrorMessage(err));
   }
 }
 
@@ -209,44 +455,45 @@ async function submitLoginTotp() {
     sessionStorage.removeItem('ob_2fa_ticket');
     show($('#totp-login'), false);
     buzz(20);
-    enterWallet(result);
+    await finishAuth(result, null);
   } catch (err) {
-    setMsg($('#totp-login-msg'), err.message);
+    setMsg($('#totp-login-msg'), authErrorMessage(err));
   }
 }
 
 async function logout() {
   await api('/api/auth/logout', {});
-  location.href = obUrl('/');
+  location.href = '/';
 }
 
 // ---------- Wallet ----------
-function enterWallet({ address, user, networks }) {
+function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMode }) {
   state.address = address;
   state.user = user;
   state.network = user.network || 'testnet';
   if (networks) state.networks = networks;
+  if (barkeeperCanCreate != null) state.barkeeperCanCreate = !!barkeeperCanCreate;
+  if (barkeeperMode) state.barkeeperMode = barkeeperMode;
 
   show($('#view-auth'), false);
   show($('#view-wallet'), true);
   show($('#net-pill'), true);
-  // Volle Adresse im DOM lassen. Eine gekürzte Zeichenkette mit „…“ lässt
-  // sich markieren und kopieren, ist aber keine gültige IOTA-Adresse.
-  // Die Kürzung ist nur optisch (text-overflow).
-  $('#address').textContent = address || '';
-  $('#addr-chip').title = address || '';
-  $('#receive-address').textContent = address || '';
+  $('#address').textContent = short(address);
+  $('#receive-address').textContent = address;
   $('#me-name').textContent = user.username;
   renderQr($('#receive-qr'), address);
   applyNetworkUi();
+  applyModeUi();
   renderSettings();
+  applyBarkeeperUi();
   goto('home');
   maybeHandlePayRequest();
-  maybeHandleIlfMint();
-  maybeHandleIlfMarket();
-  maybeHandleIlfOwnerSign();
-  maybeHandleAppLogin();
+  maybeShowAppLoginBanner();
   maybeHandleVerifyRequest();
+  maybeHandleIlfMint();
+  maybeHandleIlfOwnerSign();
+  maybeHandleIlfShopLink();
+  maybeHandleIlfMarket();
 }
 
 function applyNetworkUi() {
@@ -294,7 +541,7 @@ async function loadActivity() {
         <div class="act-ico ${incoming ? 'in' : ''}">${incoming ? '↙' : '↗'}</div>
         <div class="act-main">
           <div>${incoming ? t('home.received') : t('home.sent')}${it.status !== 'success' ? t('home.failedSuffix') : ''}</div>
-          <div class="act-digest">${it.digest}</div>
+          <div class="act-digest">${escHtml(it.digest)}</div>
         </div>
         <div class="act-amount ${incoming ? 'in' : ''}">
           ${it.amountNanos != null ? `${incoming ? '+' : ''}${fmtIota(it.amountNanos)}` : '–'}
@@ -302,7 +549,7 @@ async function loadActivity() {
       box.appendChild(div);
     }
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -346,29 +593,30 @@ async function sendIota() {
   const to = $('#send-to').value.trim();
   const amountNanos = parseIotaToNanos($('#send-amount').value);
   if (!amountNanos) return setMsg(msgEl, t('send.badAmount'));
+  if (needsCustodyMigration()) return setMsg(msgEl, t('sc.migrate'));
   try {
     const payRequestId = sessionStorage.getItem('ob_pay_request') || undefined;
     let result;
-    if (state.selfCustody) {
-      result = await sendIotaSelfCustody(to, amountNanos, msgEl);
+    if (usesSelfCustodySigning()) {
+      result = await signAndSubmitSelfCustody({ to, amountNanos, payRequestId }, msgEl);
+      if (payRequestId) finishPayRequest(result);
     } else {
       result = await confirmAndSend({ kind: 'iota', to, amountNanos, payRequestId }, msgEl);
+      if (payRequestId) finishPayRequest(result);
     }
-    if (payRequestId) finishPayRequest(result);
     buzz(25);
     setMsg(msgEl, `${t('send.sentDigest')} ${short(result.digest)}`, true);
     toast(t('send.txConfirmed'));
     refreshHome();
   } catch (err) {
-    setMsg(msgEl, err.name === 'NotAllowedError' ? t('send.confirmCancelled') : err.message);
+    setMsg(msgEl, sendErrorMessage(err));
   }
 }
 
-// Self-Custody: Server baut Tx-Bytes, der Client entschlüsselt den Seed per
-// Passkey-PRF und signiert LOKAL; nur die Signatur geht zurück an den Server.
-async function sendIotaSelfCustody(to, amountNanos, msgEl) {
+// Self-Custody / Non-Custodial: Server baut Tx-Bytes, Client signiert lokal per Passkey-PRF.
+async function signAndSubmitSelfCustody(buildBody, msgEl) {
   setMsg(msgEl, t('sc.building'), true);
-  const { txBytesB64 } = await api('/api/wallet/tx/build', { to, amountNanos });
+  const { txBytesB64 } = await api('/api/wallet/tx/build', buildBody);
   const { keys } = await api('/api/wallet/custody');
   setMsg(msgEl, t('pay.check'), true);
   const out = await getPrfOutput(keys.map((k) => k.credential_id));
@@ -377,44 +625,100 @@ async function sendIotaSelfCustody(to, amountNanos, msgEl) {
   if (!row) throw new Error(t('sc.nokey'));
   const seed = await unwrapSeed(row.wrapped, out.prf);
   const signatureB64 = await signIotaTransactionBytes(b64ToU8(txBytesB64), seed);
-  seed.fill(0); // Seed sofort aus dem Speicher wischen
+  seed.fill(0);
   setMsg(msgEl, t('sc.submitting'), true);
-  return api('/api/wallet/tx/submit', { txBytesB64, signatureB64 });
+  return api('/api/wallet/tx/submit', {
+    txBytesB64, signatureB64, payRequestId: buildBody.payRequestId,
+  });
 }
 
 // ---------- NFTs ----------
 let selectedNft = null;
+let nftObjects = [];
+let nftNextCursor = null;
+let nftFetchBusy = false;
+
+const NFT_PREF = { collection: 'ob_nft_collection', sort: 'ob_nft_sort', view: 'ob_nft_view' };
+const NFT_PAGE_AUTO_MAX = 12;
+const nftPrefs = {
+  collection: localStorage.getItem(NFT_PREF.collection) || '',
+  sort: localStorage.getItem(NFT_PREF.sort) || 'name-asc',
+  view: localStorage.getItem(NFT_PREF.view) || 'compact',
+};
+
+const NFT_EMBED_KEY = 'ob_embedded_session';
+const NFT_MOBILE_MAX = 520;
+
+function nftViewportWidth() {
+  const vv = window.visualViewport?.width;
+  const inner = window.innerWidth;
+  if (vv == null) return inner;
+  return Math.min(vv, inner);
+}
+
+/** Touch-Gerät / Handy (auch wenn In-App-Browser fälschlich breite Viewports meldet). */
+function isNftMobileLayout() {
+  const w = nftViewportWidth();
+  if (w <= NFT_MOBILE_MAX) return true;
+  return window.matchMedia('(pointer: coarse)').matches && w <= 980;
+}
+
+/** Aufgerufen aus Spiel/App (Redirect, Popup, Login/Pay/Verify-Deep-Link). */
+function isExternalAppSession() {
+  const q = new URLSearchParams(location.search);
+  if (q.has('pay') || q.has('app_login') || q.has('verify')) return true;
+  if (window.opener) return true;
+  if (sessionStorage.getItem('ob_app_login')) return true;
+  if (sessionStorage.getItem(NFT_EMBED_KEY) === '1') return true;
+  try {
+    const ref = document.referrer;
+    if (ref && new URL(ref, location.origin).origin !== location.origin) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
+function markEmbeddedSessionIfNeeded() {
+  if (isExternalAppSession()) sessionStorage.setItem(NFT_EMBED_KEY, '1');
+}
+
+function nftForceCompactLayout() {
+  return isNftMobileLayout() || isExternalAppSession() || window.matchMedia('(pointer: coarse)').matches;
+}
+
+function nftEffectiveView() {
+  return nftForceCompactLayout() ? 'compact' : nftPrefs.view;
+}
+
+function applyNftListLayoutClasses(list) {
+  const compact = nftEffectiveView() === 'compact';
+  list.classList.toggle('compact', compact);
+  list.classList.toggle('compact-dense', compact && nftForceCompactLayout());
+}
 
 function isCreatureNft(object) {
   return String(object?.type || '').includes('::CreatureNFT');
 }
 
-function nftLabel(object) {
-  return object?.display?.name || object?.type?.split('::').pop() || t('nft.fallbackName');
-}
-
-function nftImageUrl(object) {
-  const url = String(object?.display?.image_url || '').trim();
+function nftSafeImageUrl(object) {
+  const url = String(object?.display?.image_url || object?.display?.imageUrl || '').trim();
   return /^https?:\/\//i.test(url) ? url : '';
 }
 
-function selectNft(object, button) {
-  selectedNft = object;
+function clearNftTileSelection() {
   $$('.nft, .creature-chip').forEach((node) => node.classList.remove('sel'));
-  button.classList.add('sel');
-  show($('#nft-send-form'), true);
-  buzz();
 }
 
-function appendCreatureChip(row, object, { selectable }) {
+function appendCreatureChip(row, object) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'creature-chip';
-  const imageUrl = nftImageUrl(object);
+  if (selectedNft?.objectId === object.objectId) button.classList.add('sel');
+  const imageUrl = nftSafeImageUrl(object);
   if (imageUrl) {
     const image = document.createElement('img');
     image.alt = '';
     image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
     image.src = imageUrl;
     image.addEventListener('error', () => {
       const placeholder = document.createElement('div');
@@ -431,108 +735,407 @@ function appendCreatureChip(row, object, { selectable }) {
   }
   const name = document.createElement('div');
   name.className = 'nft-name';
-  name.textContent = nftLabel(object);
+  name.textContent = nftDisplayName(object);
   button.appendChild(name);
   button.addEventListener('click', () => {
-    if (selectable) selectNft(object, button);
-    else goto('nfts');
+    selectedNft = object;
+    clearNftTileSelection();
+    button.classList.add('sel');
+    show($('#nft-send-form'), true);
+    buzz();
   });
   row.appendChild(button);
 }
 
-function renderCreatureRow(row, creatures, options) {
-  row.classList.toggle('single', creatures.length === 1);
+function renderCreatureRow(row, creatures) {
   row.replaceChildren();
-  for (const object of creatures) appendCreatureChip(row, object, options);
+  for (const object of creatures) appendCreatureChip(row, object);
 }
 
 async function loadHomeCreatures() {
   const card = $('#home-creatures');
   const row = $('#home-creature-row');
   if (!card || !row) return;
+  const source = nftObjects.length ? nftObjects : null;
   try {
-    const { objects } = await api('/api/wallet/nfts');
-    const creatures = (objects || []).filter(isCreatureNft);
+    const objects = source || (await api('/api/wallet/nfts')).objects || [];
+    const creatures = objects.filter(isCreatureNft);
     if (!creatures.length) {
       show(card, false);
       row.replaceChildren();
       return;
     }
-    renderCreatureRow(row, creatures, { selectable: false });
+    renderCreatureRow(row, creatures);
     show(card, true);
   } catch {
     show(card, false);
   }
 }
 
-async function loadNfts() {
-  const list = $('#nft-list');
-  list.innerHTML = '<p class="muted small">Lade NFTs …</p>';
-  try {
-    const { objects } = await api('/api/wallet/nfts');
-    if (!objects.length) {
-      list.innerHTML = `<p class="muted small">${t('nft.none')}</p>`;
-      return;
+/** Sammlung = Move-Paket::Modul (ohne Struct-Name am Ende). */
+function nftCollectionKey(type) {
+  if (!type) return '';
+  const parts = type.split('::');
+  if (parts.length >= 2) return parts.slice(0, -1).join('::');
+  return type;
+}
+
+function humanizeCollectionToken(s) {
+  return String(s)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** Fallback-Label aus Move-Typ, wenn kein On-Chain-Hinweis vorliegt. */
+function nftCollectionLabelFallback(type) {
+  if (!type) return t('nft.fallbackName');
+  const parts = type.split('::');
+  if (parts.length >= 3) {
+    const mod = humanizeCollectionToken(parts[1]);
+    const pkgShort = parts[0].length > 14 ? `${parts[0].slice(0, 8)}…${parts[0].slice(-4)}` : parts[0];
+    return `${mod} · ${pkgShort}`;
+  }
+  if (parts.length === 2) return humanizeCollectionToken(parts[1]);
+  return short(type) || type;
+}
+
+/** Mehrheits-Vote aus collectionHint der Wallet-API pro Sammlung. */
+function nftCollectionLabelForGroup(group) {
+  const votes = new Map();
+  for (const o of group) {
+    const h = o.collectionHint;
+    if (h) votes.set(h, (votes.get(h) || 0) + 1);
+  }
+  if (votes.size) {
+    return [...votes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+  }
+  return nftCollectionLabelFallback(group[0]?.type);
+}
+
+function nftLoadingText(n) {
+  return n > 0 ? t('common.loadingNftsCount').replace('{n}', String(n)) : t('common.loadingNfts');
+}
+
+function syncNftLoadMoreUi() {
+  const moreBtn = $('#btn-nft-more');
+  const hint = $('#nft-load-hint');
+  const hasMore = !!nftNextCursor;
+  show(moreBtn, hasMore);
+  if (hasMore) {
+    hint.textContent = t('nft.loadMoreHint').replace('{n}', String(nftObjects.length));
+    show(hint, true);
+  } else {
+    hint.textContent = '';
+    show(hint, false);
+  }
+  moreBtn.disabled = nftFetchBusy;
+}
+
+async function fetchNftPage(cursor = null) {
+  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return api(`/api/wallet/nfts${q}`);
+}
+
+function nftDisplayName(o) {
+  return o.display?.name || o.type?.split('::').pop() || t('nft.fallbackName');
+}
+
+function compareNfts(a, b) {
+  switch (nftPrefs.sort) {
+    case 'name-desc':
+      return nftDisplayName(b).localeCompare(nftDisplayName(a), undefined, { sensitivity: 'base' });
+    case 'type-asc': {
+      const byType = nftCollectionKey(a.type).localeCompare(nftCollectionKey(b.type));
+      return byType || nftDisplayName(a).localeCompare(nftDisplayName(b), undefined, { sensitivity: 'base' });
     }
-    const creatures = objects.filter(isCreatureNft);
-    const rest = objects.filter((object) => !isCreatureNft(object));
-    list.replaceChildren();
+    case 'id-asc':
+      return a.objectId.localeCompare(b.objectId);
+    default:
+      return nftDisplayName(a).localeCompare(nftDisplayName(b), undefined, { sensitivity: 'base' });
+  }
+}
+
+function syncNftViewSeg() {
+  const forced = nftForceCompactLayout();
+  const effective = nftEffectiveView();
+  $$('#nft-view-seg button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === effective);
+    if (b.dataset.view === 'normal') {
+      b.disabled = forced;
+      b.title = forced ? t('nft.viewNormalDisabled') : '';
+    }
+  });
+}
+
+function refreshNftToolbarI18n() {
+  $('#nft-sort').querySelectorAll('[data-i18n-opt]').forEach((opt) => {
+    opt.textContent = t(opt.getAttribute('data-i18n-opt'));
+  });
+  const normalBtn = $('#nft-view-seg button[data-view="normal"]');
+  const compactBtn = $('#nft-view-seg button[data-view="compact"]');
+  if (normalBtn) normalBtn.textContent = t('nft.viewNormal');
+  if (compactBtn) compactBtn.textContent = t('nft.viewCompact');
+  const moreBtn = $('#btn-nft-more');
+  if (moreBtn) moreBtn.textContent = t('nft.loadMore');
+}
+
+function populateNftCollectionSelect() {
+  const sel = $('#nft-collection');
+  const prev = nftPrefs.collection;
+  const groups = new Map();
+  for (const o of nftObjects) {
+    const key = nftCollectionKey(o.type);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  }
+  const collections = new Map();
+  for (const [key, group] of groups) collections.set(key, nftCollectionLabelForGroup(group));
+  const keys = [...collections.keys()].sort((a, b) =>
+    collections.get(a).localeCompare(collections.get(b), undefined, { sensitivity: 'base' }),
+  );
+  sel.replaceChildren();
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = t('nft.collectionAll');
+  sel.appendChild(allOpt);
+  for (const key of keys) {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = collections.get(key);
+    sel.appendChild(opt);
+  }
+  nftPrefs.collection = keys.includes(prev) ? prev : '';
+  sel.value = nftPrefs.collection;
+  if (!keys.includes(prev) && prev) localStorage.setItem(NFT_PREF.collection, '');
+}
+
+function appendStandardNftTile(grid, o) {
+  const div = document.createElement('button');
+  div.type = 'button';
+  div.className = 'nft';
+  if (selectedNft?.objectId === o.objectId) div.classList.add('sel');
+  const safeImg = nftSafeImageUrl(o);
+  div.innerHTML = `${safeImg ? '<img alt="" loading="lazy" referrerpolicy="no-referrer" />' : '<div class="nft-ph">🖼️</div>'}
+        <div class="nft-name"></div><div class="nft-id muted"></div>`;
+  if (safeImg) div.querySelector('img').src = safeImg;
+  div.querySelector('.nft-name').textContent = nftDisplayName(o);
+  div.querySelector('.nft-id').textContent = short(o.objectId);
+  div.addEventListener('click', () => {
+    selectedNft = o;
+    clearNftTileSelection();
+    div.classList.add('sel');
+    show($('#nft-send-form'), true);
+    buzz();
+  });
+  grid.appendChild(div);
+}
+
+function renderNftList() {
+  const root = $('#nft-list');
+  root.className = 'nft-list-root';
+  const filtered = nftObjects.filter((o) =>
+    !nftPrefs.collection || nftCollectionKey(o.type) === nftPrefs.collection,
+  );
+  const sorted = [...filtered].sort(compareNfts);
+  const keepId = selectedNft?.objectId;
+  selectedNft = keepId ? sorted.find((o) => o.objectId === keepId) || null : null;
+  const creatures = sorted.filter(isCreatureNft);
+  const rest = sorted.filter((o) => !isCreatureNft(o));
+  if (!creatures.length && !rest.length) {
+    root.innerHTML = `<p class="muted small">${nftObjects.length ? t('nft.filterEmpty') : t('nft.none')}</p>`;
+    show($('#nft-send-form'), false);
+    return;
+  }
+  root.replaceChildren();
+  if (creatures.length) {
+    const title = document.createElement('h3');
+    title.className = 'nft-group';
+    title.textContent = t('home.creatures');
+    const row = document.createElement('div');
+    row.className = 'creature-row';
+    renderCreatureRow(row, creatures);
+    root.append(title, row);
+  }
+  if (rest.length) {
     if (creatures.length) {
       const title = document.createElement('h3');
       title.className = 'nft-group';
-      title.textContent = t('home.creatures');
-      const row = document.createElement('div');
-      row.className = 'creature-row';
-      list.append(title, row);
-      renderCreatureRow(row, creatures, { selectable: true });
+      title.textContent = t('nfts.other');
+      root.appendChild(title);
     }
-    if (rest.length) {
-      if (creatures.length) {
-        const title = document.createElement('h3');
-        title.className = 'nft-group';
-        title.textContent = t('nfts.other');
-        list.appendChild(title);
-      }
-      const grid = document.createElement('div');
-      grid.className = 'nft-grid';
-      for (const object of rest) {
-        const div = document.createElement('button');
-        div.type = 'button';
-        div.className = 'nft';
-        const imageUrl = nftImageUrl(object);
-        div.innerHTML = `${imageUrl ? '<img alt="" loading="lazy" />' : '<div class="nft-ph">🖼️</div>'}
-          <div class="nft-name"></div><div class="nft-id muted"></div>`;
-        if (imageUrl) div.querySelector('img').src = imageUrl;
-        div.querySelector('.nft-name').textContent = nftLabel(object);
-        div.querySelector('.nft-id').textContent = short(object.objectId);
-        div.addEventListener('click', () => selectNft(object, div));
-        grid.appendChild(div);
-      }
-      list.appendChild(grid);
-    }
-  } catch (err) {
-    list.innerHTML = `<p class="warn">${err.message}</p>`;
+    const grid = document.createElement('div');
+    grid.className = 'nft-list';
+    applyNftListLayoutClasses(grid);
+    for (const o of rest) appendStandardNftTile(grid, o);
+    root.appendChild(grid);
   }
+  show($('#nft-send-form'), !!selectedNft);
+  syncNftLoadMoreUi();
+}
+
+function finishNftGallery() {
+  if (!nftObjects.length) {
+    $('#nft-list').innerHTML = `<p class="muted small">${t('nft.none')}</p>`;
+    show($('#nft-toolbar'), false);
+    syncNftLoadMoreUi();
+    return;
+  }
+  $('#nft-sort').value = nftPrefs.sort;
+  syncNftViewSeg();
+  populateNftCollectionSelect();
+  show($('#nft-toolbar'), true);
+  renderNftList();
+  loadHomeCreatures();
+}
+
+async function loadMoreNfts() {
+  if (!nftNextCursor || nftFetchBusy) return;
+  const list = $('#nft-list');
+  nftFetchBusy = true;
+  syncNftLoadMoreUi();
+  try {
+    let pages = 0;
+    while (nftNextCursor && pages < NFT_PAGE_AUTO_MAX) {
+      const { objects, nextCursor } = await fetchNftPage(nftNextCursor);
+      nftObjects.push(...objects);
+      nftNextCursor = nextCursor || null;
+      pages += 1;
+      if (nftObjects.length && !list.querySelector('.nft')) {
+        list.innerHTML = `<p class="muted small">${nftLoadingText(nftObjects.length)}</p>`;
+      }
+    }
+    populateNftCollectionSelect();
+    renderNftList();
+  } catch (err) {
+    $('#nft-load-hint').textContent = err.message;
+    show($('#nft-load-hint'), true);
+  } finally {
+    nftFetchBusy = false;
+    syncNftLoadMoreUi();
+  }
+}
+
+async function loadNfts() {
+  const list = $('#nft-list');
+  const toolbar = $('#nft-toolbar');
+  show(toolbar, false);
+  show($('#btn-nft-more'), false);
+  show($('#nft-load-hint'), false);
+  list.className = 'nft-list-root';
+  list.innerHTML = `<p class="muted small">${nftLoadingText(0)}</p>`;
+  nftObjects = [];
+  nftNextCursor = null;
+  nftFetchBusy = true;
+  try {
+    let pages = 0;
+    while (pages < NFT_PAGE_AUTO_MAX) {
+      const { objects, nextCursor } = await fetchNftPage(nftNextCursor);
+      nftObjects.push(...objects);
+      nftNextCursor = nextCursor || null;
+      pages += 1;
+      list.innerHTML = `<p class="muted small">${nftLoadingText(nftObjects.length)}</p>`;
+      if (!nftNextCursor) break;
+    }
+    finishNftGallery();
+  } catch (err) {
+    list.innerHTML = `<p class="warn">${escHtml(err.message)}</p>`;
+    syncNftLoadMoreUi();
+  } finally {
+    nftFetchBusy = false;
+    syncNftLoadMoreUi();
+  }
+}
+
+function initNftToolbar() {
+  if (isNftMobileLayout() && nftPrefs.view === 'normal') {
+    nftPrefs.view = 'compact';
+    localStorage.setItem(NFT_PREF.view, 'compact');
+  }
+  refreshNftToolbarI18n();
+  $('#nft-sort').value = nftPrefs.sort;
+  syncNftViewSeg();
+  let nftResizeTm;
+  window.addEventListener('resize', () => {
+    clearTimeout(nftResizeTm);
+    nftResizeTm = setTimeout(() => {
+      if ($('#pane-nfts')?.classList.contains('hidden') || !nftObjects.length) return;
+      syncNftViewSeg();
+      renderNftList();
+    }, 150);
+  });
+  $('#btn-nft-more').addEventListener('click', () => { buzz(); loadMoreNfts(); });
+  $('#nft-collection').addEventListener('change', (e) => {
+    nftPrefs.collection = e.target.value;
+    localStorage.setItem(NFT_PREF.collection, nftPrefs.collection);
+    renderNftList();
+  });
+  $('#nft-sort').addEventListener('change', (e) => {
+    nftPrefs.sort = e.target.value;
+    localStorage.setItem(NFT_PREF.sort, nftPrefs.sort);
+    renderNftList();
+  });
+  $$('#nft-view-seg button').forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    nftPrefs.view = b.dataset.view;
+    localStorage.setItem(NFT_PREF.view, nftPrefs.view);
+    syncNftViewSeg();
+    renderNftList();
+    buzz();
+  }));
 }
 
 async function sendNft() {
   const msgEl = $('#nft-msg');
   setMsg(msgEl, '');
   if (!selectedNft) return setMsg(msgEl, t('nft.pickFirst'));
+  if (needsCustodyMigration()) return setMsg(msgEl, t('sc.migrate'));
   const to = $('#nft-to').value.trim();
   try {
-    const result = await confirmAndSend({ kind: 'nft', to, objectId: selectedNft.objectId }, msgEl);
+    let result;
+    if (usesSelfCustodySigning()) {
+      result = await signAndSubmitSelfCustody({ to, objectId: selectedNft.objectId }, msgEl);
+    } else {
+      result = await confirmAndSend({ kind: 'nft', to, objectId: selectedNft.objectId }, msgEl);
+    }
     buzz(25);
     setMsg(msgEl, `${t('nft.sentDigest')} ${short(result.digest)}`, true);
     selectedNft = null;
     show($('#nft-send-form'), false);
     loadNfts();
   } catch (err) {
-    setMsg(msgEl, err.name === 'NotAllowedError' ? t('send.confirmCancelled') : err.message);
+    setMsg(msgEl, sendErrorMessage(err));
   }
 }
 
 // ---------- 2FA (Einstellungen) ----------
+function applyBarkeeperUi() {
+  const card = $('#bk-card');
+  const denied = $('#bk-denied');
+  const section = $('#pane-settings .settings-section[data-i18n="set.sectionBarkeeper"]');
+  const showPanel = state.barkeeperCanCreate || state.barkeeperHasProjects;
+  if (card) show(card, showPanel);
+  const newBtn = $('#btn-new-project');
+  if (newBtn) show(newBtn, state.barkeeperCanCreate);
+  if (denied) {
+    if (!showPanel) {
+      const key = state.barkeeperMode === 'disabled' ? 'bk.deniedDisabled' : 'bk.deniedAllowlist';
+      const txt = $('#bk-denied-text');
+      if (txt) txt.textContent = t(key);
+      show(denied, true);
+    } else {
+      show(denied, false);
+    }
+  }
+  if (section) show(section, true);
+  const hint = $('#bk-card')?.querySelector('[data-i18n="bk.instanceHint"]');
+  if (hint) {
+    hint.textContent = t('bk.instanceHint').replace('{origin}', location.origin);
+  }
+}
+
 function renderSettings() {
   const seg = $('#network-choice');
   seg.innerHTML = '';
@@ -546,6 +1149,8 @@ function renderSettings() {
   $('#totp-toggle').checked = !!state.user.totpEnabled;
   applyNetworkUi();
   loadCredentials();
+  loadAgentTokens();
+  loadAgentStations();
   refreshPushToggle();
   refreshSelfCustody();
 }
@@ -553,15 +1158,26 @@ function renderSettings() {
 // ---------- Self-Custody (WebAuthn-PRF) ----------
 async function refreshSelfCustody() {
   const toggle = $('#sc-toggle');
+  const row = toggle?.closest('.toggle-row');
   try {
+    // Immer den echten Custody-Status vom Server holen – der Server-Modus sagt
+    // nichts über das einzelne Wallet aus (Altkonten aus der Custodial-Zeit
+    // haben self_custody=0, auch wenn der Server non-custodial läuft).
     const c = await api('/api/wallet/custody');
     state.selfCustody = c.selfCustody;
+    state.custodialMode = !!c.custodialMode;
     state.credentials = c.credentials || [];
-    toggle.checked = c.selfCustody;
-    toggle.disabled = c.selfCustody; // aktiv = einseitig, nicht zurückschaltbar
-    show($('#sc-info'), c.selfCustody);
-    show($('#sc-seed-box'), false);
-  } catch { /* egal */ }
+  } catch { return; }
+  // Toggle: im Custodial-Modus immer sichtbar (Opt-in), im Non-Custodial-Modus
+  // nur für Altkonten, die noch auf Self-Custody migrieren müssen.
+  if (row) show(row, state.custodialMode || !state.selfCustody);
+  if (toggle) {
+    toggle.checked = state.selfCustody;
+    toggle.disabled = state.selfCustody;
+  }
+  show($('#sc-info'), state.selfCustody);
+  show($('#sc-seed-box'), false);
+  if (needsCustodyMigration()) setMsg($('#sc-msg'), t('sc.legacyNote'));
 }
 
 async function onSelfCustodyToggle() {
@@ -578,17 +1194,24 @@ async function onSelfCustodyToggle() {
     setMsg($('#sc-msg'), t('sc.exporting'), true);
     const { challengeId, options } = await api('/api/wallet/custody/export/options', {});
     const assertion = await getPasskeyAssertion(options);
-    const { seedHex } = await api('/api/wallet/custody/export/verify', { challengeId, response: assertion });
+    const { seedHex, enableTicket } = await api('/api/wallet/custody/export/verify', { challengeId, response: assertion });
 
     // 2) PRF-Geheimnis vom Passkey holen und Seed damit verschlüsseln.
     setMsg($('#sc-msg'), t('sc.wrapping'), true);
-    const out = await getPrfOutput(state.credentials?.map((c) => c.id) || []);
+    // Genau den Passkey nehmen, mit dem gerade bestätigt wurde: keine Kontoauswahl
+    // bei mehreren Passkeys, und nie ein (evtl. inzwischen gelöschter) aus dem Cache.
+    const out = await getPrfOutput([assertion.id]);
     if (!out) { toggle.checked = false; return setMsg($('#sc-msg'), t('sc.noprf')); }
     const seed = hexToBytes(seedHex);
     const wrapped = await wrapSeed(seed, out.prf);
+    // Gegenprobe vor dem Punkt ohne Rückkehr: Lässt sich der Blob wieder öffnen?
+    const check = await unwrapSeed(wrapped, out.prf);
+    const same = check.length === seed.length && check.every((b, i) => b === seed[i]);
+    check.fill(0);
+    if (!same) throw new Error(t('sc.noprf'));
 
-    // 3) Aktivieren: Server löscht seinen Schlüssel.
-    await api('/api/wallet/custody/enable', { credentialId: out.credentialId, wrapped });
+    // 3) Aktivieren: Server löscht seinen Schlüssel (nur mit Ticket aus Schritt 1).
+    await api('/api/wallet/custody/enable', { credentialId: out.credentialId, wrapped, enableTicket });
     seed.fill(0);
     state.selfCustody = true;
     toggle.disabled = true;
@@ -688,7 +1311,7 @@ async function loadCredentials() {
     }
     if (!credentials.length) box.innerHTML = `<p class="muted small">${t('cred.none')}</p>`;
   } catch (err) {
-    box.innerHTML = `<p class="muted small">${err.message}</p>`;
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -808,11 +1431,13 @@ async function loadProjects() {
       box.innerHTML = `<p class="muted small" data-i18n="bk.none">Noch kein Projekt. Erstelle eines, um Barkeeper zu werden.</p>`;
     }
     for (const p of projects) box.appendChild(renderProject(p));
+    state.barkeeperHasProjects = projects.length > 0;
+    applyBarkeeperUi();
     applyI18n(box);
     box.dataset.loadedAt = String(Date.now()); // Signal: Re-Render abgeschlossen (u. a. für Tests)
   } catch (err) {
     if (err.name === 'AbortError') return;
-    box.innerHTML = `<p class="warn small">${err.message}</p>`;
+    box.innerHTML = `<p class="warn small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -822,7 +1447,7 @@ function renderProject(p) {
   el.innerHTML = `
     <div class="project-head">
       <strong class="p-name"></strong>
-      <span class="net-dot ${p.network}"></span><span class="small muted p-net"></span>
+      <span class="net-dot ${escHtml(p.network)}"></span><span class="small muted p-net"></span>
     </div>
     <div class="p-row"><span class="muted small" data-i18n="bk.id">Projekt-ID</span>
       <code class="p-id"></code></div>
@@ -830,6 +1455,8 @@ function renderProject(p) {
       <code class="p-station" title="Zum Aufladen hierhin IOTA senden"></code></div>
     <div class="p-row"><span class="muted small" data-i18n="bk.balance">Station-Guthaben</span>
       <strong class="p-balance"></strong></div>
+    <div class="field"><label data-i18n="bk.network">Netzwerk</label>
+      <select class="select p-network"></select></div>
     <div class="field"><label data-i18n="bk.gasper">Gas pro Bezug (IOTA)</label>
       <input class="p-gas" type="text" inputmode="decimal" /></div>
     <div class="field"><label data-i18n="bk.maxper">Max. Bezüge pro Nutzer</label>
@@ -865,6 +1492,13 @@ function renderProject(p) {
       el.querySelector('.p-balance').textContent = r.balance == null ? '—' : `${fmtIota(r.balance)} IOTA`;
     })
     .catch(() => { el.querySelector('.p-balance').textContent = '—'; });
+  const netSel = el.querySelector('.p-network');
+  for (const net of state.networks) {
+    const o = document.createElement('option');
+    o.value = net; o.textContent = net;
+    if (net === p.network) o.selected = true;
+    netSel.appendChild(o);
+  }
   el.querySelector('.p-gas').value = fmtIota(p.gasPerGrant).replace(',', '.');
   el.querySelector('.p-max').value = p.maxGrantsPerUser;
   el.querySelector('.p-origins').value = (p.allowedOrigins || []).join('\n');
@@ -872,12 +1506,8 @@ function renderProject(p) {
   el.querySelector('.p-enabled').checked = p.enabled;
 
   const pmsg = el.querySelector('.p-msg');
-  el.querySelector('.p-station').addEventListener('click', async () => {
-    try {
-      await copyText(p.stationAddress);
-      toast(t('copied'));
-      buzz();
-    } catch { toast(t('copyFailed')); }
+  el.querySelector('.p-station').addEventListener('click', () => {
+    navigator.clipboard?.writeText(p.stationAddress); toast(t('copied'));
   });
   el.querySelector('.p-save').addEventListener('click', async () => {
     const gasPerGrant = parseIotaToNanos(el.querySelector('.p-gas').value);
@@ -888,7 +1518,7 @@ function renderProject(p) {
         maxGrantsPerUser: Number(el.querySelector('.p-max').value),
         allowedOrigins: el.querySelector('.p-origins').value.split('\n').map((s) => s.trim()).filter(Boolean),
         enabled: el.querySelector('.p-enabled').checked,
-        network: p.network,
+        network: el.querySelector('.p-network').value,
         agePolicy: Number(el.querySelector('.p-age').value),
       }, 'PATCH');
       setMsg(pmsg, '✅ ' + t('saved'), true);
@@ -932,18 +1562,83 @@ async function createProject() {
   }
 }
 
+// ---------- Rückleitung nach Deep-Links (?pay / ?verify) ----------
+// `return` aus der URL wird nie direkt benutzt: Der Server prüft es gegen
+// ORANGE_ORIGINS, ORANGE_TRUSTED_APPS und die Origins des Projekts.
+function returnQuery(params) {
+  const ret = params.get('return');
+  return ret ? `?return=${encodeURIComponent(ret)}` : '';
+}
+
+function trustedReturnUrl(res) {
+  if (res.returnRejected) console.warn('[orange-bar] Rückleitungs-URL nicht freigegeben – keine Weiterleitung.');
+  return typeof res.returnUrl === 'string' ? res.returnUrl : null;
+}
+
 // ---------- In-Game-Zahlungsanfrage (?pay=<id>[&return=<url>]) ----------
 let payOrigin = null;
 let payReturnUrl = null;
 let payRequestId = null;
+let payReturnTimer = null;
+
+function payReturnAppName() {
+  if (!payReturnUrl) return null;
+  try { return new URL(payReturnUrl, location.origin).hostname.replace(/^www\./, ''); } catch { return null; }
+}
+
+function payBackToAppLabel() {
+  const app = payReturnAppName();
+  return app ? t('pay.backToApp').replace('{app}', app) : t('pay.backToAppGeneric');
+}
+
+async function returnToGameFromPay() {
+  const id = payRequestId;
+  if (!payReturnUrl || !id) return;
+  try {
+    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}`);
+    let status = pr.status;
+    if (status === 'pending') {
+      try { await api(`/api/pay/request/${encodeURIComponent(id)}/reject`, {}); } catch { /* egal */ }
+      status = 'rejected';
+    }
+    sessionStorage.removeItem('ob_pay_request');
+    show($('#pay-banner'), false);
+    redirectBack(id, status, pr.txDigest || undefined);
+  } catch {
+    redirectBack(id, 'rejected');
+  }
+}
+
+function showPayReturnPrompt(id, status, digest) {
+  clearTimeout(payReturnTimer);
+  const app = payReturnAppName();
+  const banner = $('#pay-banner');
+  const label = payBackToAppLabel();
+  const go = () => {
+    clearTimeout(payReturnTimer);
+    redirectBack(id, status, digest);
+  };
+  if (banner && app) {
+    const done = status === 'confirmed';
+    const hint = done ? t('pay.backAfterOk') : t('pay.backAfterOther');
+    banner.innerHTML = `${done ? '✅' : '↩️'} <strong>${hint}</strong><br />
+      <button id="btn-pay-back-app" type="button" class="primary" style="margin-top:10px">${label}</button>`;
+    banner.querySelector('#btn-pay-back-app').addEventListener('click', go);
+    show(banner, true);
+    payReturnTimer = setTimeout(go, 1600);
+  } else {
+    go();
+  }
+}
 
 async function maybeHandlePayRequest() {
   const params = new URLSearchParams(location.search);
   const id = params.get('pay');
   if (!id) return;
-  payReturnUrl = params.get('return'); // Redirect-Modus
   try {
-    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}`);
+    // Redirect-Modus: Rückleitungsziel prüft der Server (kein offener Redirect).
+    const pr = await api(`/api/pay/request/${encodeURIComponent(id)}${returnQuery(params)}`);
+    payReturnUrl = trustedReturnUrl(pr);
     if (pr.status !== 'pending') {
       if (payReturnUrl) redirectBack(id, pr.status);
       return;
@@ -951,18 +1646,22 @@ async function maybeHandlePayRequest() {
     sessionStorage.setItem('ob_pay_request', pr.id);
     payOrigin = pr.origin;
     payRequestId = pr.id;
-    if (pr.network && pr.network !== state.network) await switchNetwork(pr.network);
     goto('send');
     $('#send-to').value = pr.to;
     $('#send-amount').value = fmtIota(pr.amountNanos).replace(',', '.');
     const banner = $('#pay-banner');
+    const backBtn = payReturnUrl
+      ? `<button id="btn-pay-back-app" type="button" class="secondary" style="margin-top:10px">${payBackToAppLabel()}</button>`
+      : '';
     banner.innerHTML = `🎮 <strong>${t('pay.request')}</strong> · <code></code>${pr.memo ? ' – „<em></em>“' : ''}<br />
       <span class="muted small">${t('pay.check')}</span>
       ${pr.projectId ? `<button id="btn-claim-gas" class="secondary" style="margin-top:10px">⛽ ${t('pay.getgas')}</button>` : ''}
-      <button id="btn-pay-reject" class="secondary" style="margin-top:10px">${t('pay.reject')}</button>`;
+      <button id="btn-pay-reject" class="secondary" style="margin-top:10px">${t('pay.reject')}</button>
+      ${backBtn}`;
     banner.querySelector('code').textContent = pr.origin;
     if (pr.memo) banner.querySelector('em').textContent = pr.memo;
     banner.querySelector('#btn-pay-reject').addEventListener('click', rejectPayRequest);
+    banner.querySelector('#btn-pay-back-app')?.addEventListener('click', () => void returnToGameFromPay());
     if (pr.projectId) {
       banner.querySelector('#btn-claim-gas').addEventListener('click', () => claimGas(pr.id));
       // Ohne Guthaben automatisch einmal Gas anbieten (still, Fehler ignorieren).
@@ -1005,33 +1704,41 @@ async function rejectPayRequest() {
 }
 
 function finishPayRequest(result) {
+  const id = payRequestId || sessionStorage.getItem('ob_pay_request');
   sessionStorage.removeItem('ob_pay_request');
   show($('#pay-banner'), false);
-  notifyGame('confirmed', result.digest);
+  // Digest = Tx wurde angenommen → Spiel freischalten (außer explizit failure).
+  const gameStatus = result.status === 'failure' ? 'failed'
+    : (result.digest || result.status === 'success' || result.ok) ? 'confirmed' : 'pending';
+  notifyGame(gameStatus, result.digest, id);
 }
 
 // Ergebnis ans Spiel melden: per postMessage (Popup) oder Redirect zurück.
-function notifyGame(status, digest) {
+function notifyGame(status, digest, id = payRequestId) {
   if (window.opener && payOrigin && payOrigin !== 'unbekannt') {
     window.opener.postMessage({ type: 'orange-bar:payment', status, digest }, payOrigin);
     setTimeout(() => window.close(), 1200);
-  } else if (payReturnUrl) {
-    redirectBack(payRequestId, status);
+  } else if (payReturnUrl && id) {
+    showPayReturnPrompt(id, status, digest);
+  } else if (id) {
+    // Kein Return-Pfad: Status trotzdem in der UI zeigen (Spiel merkt nichts).
+    toast(status === 'confirmed' ? t('send.txConfirmed') : status);
   }
 }
 
-function redirectBack(id, status) {
+function redirectBack(id, status, digest) {
   try {
     const url = new URL(payReturnUrl, location.origin);
     // Nur http(s)-Rückleitungen zulassen (kein javascript:/data: o. Ä.).
     if (!/^https?:$/.test(url.protocol)) return;
     url.searchParams.set('ob_pay', id);
     url.searchParams.set('ob_status', status);
+    if (digest) url.searchParams.set('ob_digest', digest);
     location.href = url.toString();
   } catch { /* ungültige return-URL ignorieren */ }
 }
 
-// ---------- ILF Ei-NFT-Mint (?ilf_mint=<orderId>&engine=&return=&ilf_mint_exp=&ilf_mint_attest=) ----------
+﻿// ---------- ILF Ei-NFT-Mint (?ilf_mint=<orderId>&engine=&return=&ilf_mint_exp=&ilf_mint_attest=) ----------
 let ilfMintReturnUrl = null;
 let ilfMintOrderId = null;
 
@@ -1295,12 +2002,27 @@ function clearIlfShopLinkPending() {
   ilfShopRedirectPromise = null;
 }
 
+
+function isIlfShopLinkApi(apiUrl) {
+  try {
+    return /\/api\/shop\/orange-bar\/link\/[A-Za-z0-9_-]+$/.test(new URL(String(apiUrl)).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function dropStaleNonIlfShopLink() {
+  const pending = readIlfShopLinkPending();
+  if (pending?.api && !isIlfShopLinkApi(pending.api)) clearIlfShopLinkPending();
+}
+
 function stashAppLoginFromUrl() {
   const params = new URLSearchParams(location.search);
   if (params.get('app_login') !== '1') return;
   const apiUrl = params.get('api');
   const ret = params.get('return');
   if (!apiUrl || !ret) return;
+  if (!isIlfShopLinkApi(apiUrl)) return;
   writeIlfShopLinkPending({ api: apiUrl, return: ret });
   params.delete('app_login');
   params.delete('api');
@@ -1436,10 +2158,14 @@ async function onIlfShopLinkClick() {
   }
 }
 
-async function maybeHandleAppLogin() {
+async function maybeHandleIlfShopLink() {
+  dropStaleNonIlfShopLink();
   stashAppLoginFromUrl();
   const pending = readIlfShopLinkPending();
-  if (!pending?.api) return;
+  if (!pending?.api || !isIlfShopLinkApi(pending.api)) {
+    $('#ilf-link-banner')?.classList.add('hidden');
+    return;
+  }
   renderIlfLinkBanner();
   if (!state.address) {
     setMsg($('#ilf-link-msg'), 'Bitte anmelden, danach „Verbindung abschließen“.', true);
@@ -1456,6 +2182,170 @@ async function maybeHandleAppLogin() {
   } catch (err) {
     if (btn) btn.textContent = 'Verbindung abschließen';
     setMsg($('#ilf-link-msg'), ilfLinkErrorText(err));
+  }
+}
+
+// ---------- ILF Marktplatz (?ilf_market=…) ----------
+async function maybeHandleIlfMarket() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('ilf_market')) {
+    sessionStorage.setItem('ob_ilf_market', JSON.stringify({
+      stage: q.get('ilf_market'), engine: q.get('engine'), return: q.get('return'),
+    }));
+  }
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem('ob_ilf_market') || 'null'); } catch { return; }
+  if (!pending?.stage || !state.address) return;
+  goto('send');
+  const banner = $('#pay-banner');
+  banner.replaceChildren();
+  show(banner, true);
+  const text = document.createElement('p');
+  text.textContent = 'Marktplatz-Anfrage wird geprüft…';
+  banner.append(text);
+  let payload;
+  try { payload = await api('/api/ilf/market/payload', pending); }
+  catch (e) { text.textContent = e.message; return; }
+  const labels = {
+    list: 'NFT zum Verkauf im Vertrag hinterlegen',
+    buy: 'NFT kaufen — Zahlung und Übergabe gemeinsam',
+    cancel: 'Angebot zurückziehen — NFT zurückerhalten',
+  };
+  text.textContent = `${labels[payload.action] || payload.action} (${payload.chain}). NFT: ${payload.nft_id}. Festpreis: ${Number(payload.price_nanos) / 1e9} IOTA.`;
+  const button = document.createElement('button');
+  button.className = 'primary';
+  button.textContent = 'Mit Passkey bestätigen';
+  banner.append(button);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      let result;
+      if (state.selfCustody) {
+        const { keys } = await api('/api/wallet/custody');
+        const out = await getPrfOutput(keys.map((k) => k.credential_id));
+        if (!out) throw new Error(t('sc.noprf'));
+        const row = keys.find((k) => k.credential_id === out.credentialId);
+        if (!row) throw new Error(t('sc.nokey'));
+        const seed = await unwrapSeed(row.wrapped, out.prf);
+        let signatureB64;
+        try { signatureB64 = await signIotaTransactionBytes(b64ToU8(payload.tx_bytes_b64), seed); }
+        finally { seed.fill(0); }
+        result = await api('/api/wallet/tx/submit', {
+          txBytesB64: payload.tx_bytes_b64, signatureB64,
+          marketStage: pending.stage, engine: pending.engine,
+        });
+      } else {
+        result = await confirmAndSend({ kind: 'marketplace', engine: pending.engine, stage: pending.stage }, $('#send-msg'));
+      }
+      if (result.status !== 'success' && !result.digest) throw new Error('Transaktion nicht erfolgreich.');
+      const digest = result.digest;
+      if (!digest) throw new Error('Transaktion nicht erfolgreich.');
+      const url = new URL(pending.return);
+      if (url.origin !== new URL(pending.engine).origin) throw new Error('Ungültiges Rückkehrziel.');
+      url.searchParams.set('ob_market', pending.stage);
+      url.searchParams.set('ob_market_digest', digest);
+      sessionStorage.removeItem('ob_ilf_market');
+      location.href = url.toString();
+    } catch (e) {
+      setMsg($('#send-msg'), e.message);
+      button.disabled = false;
+    }
+  });
+}
+
+
+// ---------- Externe App-Anmeldung (?app_login=1&api=…&return=…) ----------
+let appLoginCfg = null;
+
+function readAppLoginFromUrl() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('app_login') !== '1') return null;
+  const apiParam = params.get('api');
+  const retParam = params.get('return');
+  if (apiParam && retParam && isIlfShopLinkApi(apiParam)) return null;
+  const cfg = {
+    return: retParam,
+    api: apiParam,
+    mode: params.get('mode') === 'payout' ? 'payout' : 'login',
+  };
+  if (!cfg.return || !cfg.api) return null;
+  sessionStorage.setItem('ob_app_login', JSON.stringify(cfg));
+  sessionStorage.setItem(NFT_EMBED_KEY, '1');
+  history.replaceState({}, '', location.pathname);
+  return cfg;
+}
+
+function loadAppLoginCfg() {
+  if (appLoginCfg) return appLoginCfg;
+  try {
+    const raw = sessionStorage.getItem('ob_app_login');
+    if (!raw) return null;
+    appLoginCfg = JSON.parse(raw);
+    return appLoginCfg;
+  } catch {
+    return null;
+  }
+}
+
+function clearAppLoginCfg() {
+  appLoginCfg = null;
+  sessionStorage.removeItem('ob_app_login');
+}
+
+function maybeShowAppLoginBanner() {
+  const cfg = loadAppLoginCfg();
+  const banner = $('#app-login-banner');
+  if (!cfg || !banner) return;
+
+  const appName = (() => {
+    try { return new URL(cfg.return).hostname.replace(/^www\./, ''); } catch { return 'App'; }
+  })();
+  const title = cfg.mode === 'payout'
+    ? `${t('app.payout')} · ${appName}`
+    : `${t('app.login')} · ${appName}`;
+
+  banner.innerHTML = `🔐 <strong>${escHtml(title)}</strong><br />
+    <span class="muted small">${t('app.loginhint')}</span>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button id="btn-app-login" class="primary">${t('app.loginconfirm')}</button>
+      <button id="btn-app-login-cancel" class="secondary">${t('pay.reject')}</button>
+    </div>
+    <p id="app-login-msg" class="msg" role="status"></p>`;
+  show(banner, true);
+  $('#ilf-link-banner')?.classList.add('hidden');
+  banner.querySelector('#btn-app-login-cancel').addEventListener('click', () => {
+    clearAppLoginCfg();
+    show(banner, false);
+  });
+  banner.querySelector('#btn-app-login').addEventListener('click', () => void confirmAppLogin());
+}
+
+async function confirmAppLogin() {
+  const cfg = loadAppLoginCfg();
+  const msg = $('#app-login-msg');
+  if (!cfg) return;
+  setMsg(msg, t('app.loginbusy'), true);
+  try {
+    const prep = await api('/api/auth/external/login/prepare', {
+      appApiBase: cfg.api,
+      appReturnUrl: cfg.return,
+      mode: cfg.mode,
+    });
+    const assertion = await getPasskeyAssertion(prep.options);
+    const done = await api('/api/auth/external/login/confirm', {
+      challengeId: prep.challengeId,
+      response: assertion,
+    });
+    clearAppLoginCfg();
+    show($('#app-login-banner'), false);
+    if (done.redirect) {
+      toast(cfg.mode === 'payout' ? t('app.payoutok') : t('app.loginok'));
+      setTimeout(() => { location.href = done.redirect; }, 400);
+      return;
+    }
+    setMsg(msg, 'Keine Rückleitung möglich.', false);
+  } catch (err) {
+    setMsg(msg, err.message);
   }
 }
 
@@ -1497,7 +2387,7 @@ async function loadIdentity() {
       box.appendChild(div);
     }
   } catch (err) {
-    box.innerHTML = `<p class="warn small">${err.message}</p>`;
+    box.innerHTML = `<p class="warn small">${escHtml(err.message)}</p>`;
   }
 }
 
@@ -1527,9 +2417,9 @@ async function maybeHandleVerifyRequest() {
   const params = new URLSearchParams(location.search);
   const id = params.get('verify');
   if (!id) return;
-  verifyReturnUrl = params.get('return');
   try {
-    const vr = await api(`/api/verify/request/${encodeURIComponent(id)}`);
+    const vr = await api(`/api/verify/request/${encodeURIComponent(id)}${returnQuery(params)}`);
+    verifyReturnUrl = trustedReturnUrl(vr);
     if (vr.status !== 'pending') {
       if (verifyReturnUrl) redirectBackVerify(id, vr.status);
       return;
@@ -1622,6 +2512,212 @@ function redirectBackVerify(id, status) {
   } catch { /* ungültige return-URL ignorieren */ }
 }
 
+// ---------- KI-Agenten (Phase 2) ----------
+async function loadAgentTokens() {
+  const box = $('#ag-list');
+  if (!box) return;
+  try {
+    const { tokens } = await api('/api/agent/tokens');
+    box.innerHTML = '';
+    for (const tok of tokens) {
+      const div = document.createElement('div');
+      div.className = 'cred-item';
+      const exp = new Date(tok.expiresAt * 1000).toLocaleDateString(getLang());
+      const scopes = (tok.scopes || []).join(', ');
+      const limits = [];
+      if (tok.maxAmountNanos) limits.push(`max ${fmtIota(tok.maxAmountNanos)}`);
+      if (tok.dailyLimitNanos) limits.push(`day ${fmtIota(tok.dailyLimitNanos)}`);
+      if (tok.networkLock) limits.push(tok.networkLock);
+      const status = tok.active
+        ? `${t('ag.expires')} ${exp}`
+        : t('ag.inactive');
+      const used = tok.active
+        ? ` · ${t('ag.usedToday')} ${fmtIota(tok.todayUsedNanos || '0')}`
+        : '';
+      div.innerHTML = `
+        <div class="cred-ico">🤖</div>
+        <div class="cred-main">
+          <div class="cred-label"></div>
+          <div class="muted small"></div>
+        </div>
+        <button class="cred-del ghost small" type="button" title="${t('ag.revoke')}">✕</button>`;
+      div.querySelector('.cred-label').textContent = tok.label;
+      div.querySelector('.muted').textContent =
+        `${scopes}${limits.length ? ` · ${t('ag.limits')}: ${limits.join(', ')}` : ''} · ${status}${used}`;
+      div.querySelector('.cred-del').addEventListener('click', () => revokeAgentTokenUi(tok));
+      box.appendChild(div);
+    }
+    if (!tokens.length) box.innerHTML = `<p class="muted small">${t('ag.none')}</p>`;
+  } catch (err) {
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
+  }
+}
+
+async function createAgentTokenUi() {
+  const msg = $('#ag-msg');
+  setMsg(msg, '');
+  const scopes = [];
+  if ($('#ag-scope-read').checked) scopes.push('read');
+  if ($('#ag-scope-pay').checked) scopes.push('pay_request');
+  if ($('#ag-scope-station')?.checked) scopes.push('station_spend');
+  if (!scopes.length) return setMsg(msg, t('ag.needScope'));
+
+  const maxIota = $('#ag-max').value.trim();
+  const dailyIota = $('#ag-daily').value.trim();
+  let maxAmountNanos;
+  let dailyLimitNanos;
+  if (maxIota) {
+    maxAmountNanos = parseIotaToNanos(maxIota);
+    if (!maxAmountNanos) return setMsg(msg, t('bk.badgas'));
+  }
+  if (dailyIota) {
+    dailyLimitNanos = parseIotaToNanos(dailyIota);
+    if (!dailyLimitNanos) return setMsg(msg, t('bk.badgas'));
+  }
+  const days = Math.max(1, Math.min(365, Number($('#ag-ttl').value) || 30));
+  const allowedTo = $('#ag-allowed').value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const body = {
+    label: $('#ag-label').value.trim() || 'Agent',
+    scopes,
+    ttlSeconds: days * 24 * 3600,
+    maxAmountNanos,
+    dailyLimitNanos,
+    networkLock: $('#ag-net').value || undefined,
+    projectId: $('#ag-project').value.trim() || undefined,
+    stationId: $('#ag-station-bind')?.value || undefined,
+    allowedTo,
+  };
+
+  try {
+    setMsg(msg, t('ag.confirming'), true);
+    const { challengeId, options } = await api('/api/agent/tokens/prepare', body);
+    const response = await getPasskeyAssertion(options);
+    const created = await api('/api/agent/tokens/confirm', { challengeId, response });
+    buzz(20);
+    toast(t('ag.created'));
+    setMsg(msg, '', true);
+    show($('#ag-form'), false);
+    show($('#ag-once'), true);
+    $('#ag-token-text').textContent = created.token;
+    renderQr($('#ag-token-qr'), created.token);
+    loadAgentTokens();
+  } catch (err) {
+    if (err.name === 'NotAllowedError') return setMsg(msg, t('pay.reject'));
+    setMsg(msg, err.message);
+  }
+}
+
+async function revokeAgentTokenUi(tok) {
+  if (!confirm(t('ag.revokeConfirm'))) return;
+  try {
+    await api(`/api/agent/tokens/${encodeURIComponent(tok.id)}`, undefined, 'DELETE');
+    toast(t('ag.revoked'));
+    loadAgentTokens();
+  } catch (err) {
+    setMsg($('#ag-msg'), err.message);
+  }
+}
+
+async function loadAgentStations() {
+  const box = $('#ag-station-list');
+  const bind = $('#ag-station-bind');
+  if (!box) return;
+  try {
+    const { stations } = await api('/api/agent/stations');
+    box.innerHTML = '';
+    if (bind) {
+      const cur = bind.value;
+      bind.innerHTML = `<option value="">${t('ag.stationBindNone')}</option>`;
+      for (const s of stations) {
+        const o = document.createElement('option');
+        o.value = s.id;
+        o.textContent = `${s.label} (${s.network})`;
+        bind.appendChild(o);
+      }
+      bind.value = cur;
+    }
+    for (const s of stations) {
+      const div = document.createElement('div');
+      div.className = 'project';
+      const bal = s.balance?.totalBalance != null ? fmtIota(s.balance.totalBalance) : '—';
+      const limits = [];
+      if (s.maxAmountNanos) limits.push(`max ${fmtIota(s.maxAmountNanos)}`);
+      if (s.dailyLimitNanos) limits.push(`day ${fmtIota(s.dailyLimitNanos)}`);
+      div.innerHTML = `
+        <div class="project-head">
+          <strong></strong>
+          <span class="badge">${escHtml(s.network)}${s.enabled ? '' : ' · ' + t('ag.stationDisabled')}</span>
+        </div>
+        <div class="p-row muted small addr-chip wrap"></div>
+        <div class="muted small">${t('bk.balance')}: ${bal} IOTA${limits.length ? ' · ' + limits.join(', ') : ''}</div>
+        <div class="btn-row" style="margin-top:.5rem">
+          <button type="button" class="secondary small ast-copy">${t('ag.stationFund')}</button>
+          <button type="button" class="danger small ast-del">${t('bk.delete')}</button>
+        </div>`;
+      div.querySelector('strong').textContent = s.label;
+      div.querySelector('.addr-chip').textContent = s.address;
+      div.querySelector('.ast-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(s.address);
+          toast(t('ag.copyAddr'));
+        } catch { /* ignore */ }
+      });
+      div.querySelector('.ast-del').addEventListener('click', async () => {
+        if (!confirm(t('ag.stationDelete'))) return;
+        try {
+          await api(`/api/agent/stations/${encodeURIComponent(s.id)}`, undefined, 'DELETE');
+          toast(t('ag.stationDeleted'));
+          loadAgentStations();
+        } catch (err) {
+          setMsg($('#ag-station-msg'), err.message);
+        }
+      });
+      box.appendChild(div);
+    }
+    if (!stations.length) box.innerHTML = `<p class="muted small">${t('ag.stationNone')}</p>`;
+  } catch (err) {
+    box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
+  }
+}
+
+async function createAgentStationUi() {
+  const msg = $('#ag-station-msg');
+  setMsg(msg, '');
+  const maxIota = $('#ast-max').value.trim();
+  const dailyIota = $('#ast-daily').value.trim();
+  let maxAmountNanos;
+  let dailyLimitNanos;
+  if (maxIota) {
+    maxAmountNanos = parseIotaToNanos(maxIota);
+    if (!maxAmountNanos) return setMsg(msg, t('bk.badgas'));
+  }
+  if (dailyIota) {
+    dailyLimitNanos = parseIotaToNanos(dailyIota);
+    if (!dailyLimitNanos) return setMsg(msg, t('bk.badgas'));
+  }
+  const body = {
+    label: $('#ast-label').value.trim() || 'Agent-Station',
+    network: $('#ast-net').value || 'testnet',
+    maxAmountNanos,
+    dailyLimitNanos,
+    allowedTo: $('#ast-allowed').value.split(/\n+/).map((s) => s.trim()).filter(Boolean),
+  };
+  try {
+    setMsg(msg, t('ag.confirming'), true);
+    const { challengeId, options } = await api('/api/agent/stations/prepare', body);
+    const response = await getPasskeyAssertion(options);
+    const { station } = await api('/api/agent/stations/confirm', { challengeId, response });
+    buzz(20);
+    toast(t('ag.stationCreated'));
+    setMsg(msg, `${t('ag.stationCreated')}: ${station.address}`, true);
+    show($('#ag-station-form'), false);
+    loadAgentStations();
+  } catch (err) {
+    if (err.name === 'NotAllowedError') return setMsg(msg, t('pay.reject'));
+    setMsg(msg, err.message);
+  }
+}
+
 // ---------- Navigation ----------
 function goto(name) {
   for (const pane of ['home', 'send', 'nfts', 'receive', 'settings', 'verify']) {
@@ -1631,7 +2727,13 @@ function goto(name) {
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.goto === name));
   if (name === 'home') refreshHome();
   if (name === 'nfts') loadNfts();
-  if (name === 'settings') { loadProjects(); loadIdentity(); }
+  if (name === 'settings') {
+    if (state.barkeeperCanCreate || state.barkeeperHasProjects) loadProjects();
+    else applyBarkeeperUi();
+    loadIdentity();
+    loadAgentTokens();
+    loadAgentStations();
+  }
   window.scrollTo({ top: 0 });
 }
 
@@ -1650,20 +2752,34 @@ function initLanguage() {
     setLang(sel.value);
     // Dynamisch gerenderte Bereiche neu aufbauen.
     if (state.user) { renderSettings(); }
+    refreshNftToolbarI18n();
+    if (nftObjects.length) {
+      populateNftCollectionSelect();
+      renderNftList();
+      syncNftLoadMoreUi();
+    }
+    loadLegalFooter();
+    renderPrfStatus();
   });
 }
 
 async function init() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register(obUrl('/sw.js')).catch(() => {});
+  markEmbeddedSessionIfNeeded();
   initLanguage();
+  await loadAppConfig();
+  await loadLegalFooter();
+  if (!state.custodialMode && passkeySupported()) await refreshPrfStatus();
 
   $$('[data-goto]').forEach((b) => b.addEventListener('click', () => { buzz(); goto(b.dataset.goto); }));
   $('#btn-register').addEventListener('click', register);
   $('#btn-login').addEventListener('click', login);
+  $('#btn-wallet-setup')?.addEventListener('click', confirmWalletSetup);
   $('#btn-totp-login').addEventListener('click', submitLoginTotp);
   $('#btn-logout').addEventListener('click', logout);
   $('#btn-send').addEventListener('click', sendIota);
   $('#btn-nft-send').addEventListener('click', sendNft);
+  initNftToolbar();
   $('#totp-toggle').addEventListener('change', onTotpToggle);
   $('#btn-totp-enable').addEventListener('click', enableTotp);
   $('#btn-totp-disable').addEventListener('click', disableTotp);
@@ -1675,6 +2791,28 @@ async function init() {
   $('#btn-add-passkey').addEventListener('click', addPasskey);
   $('#btn-id-issue').addEventListener('click', () =>
     issueDemoCredential('#id-birthdate', $('#id-msg'), loadIdentity));
+  $('#btn-new-agent').addEventListener('click', () => {
+    show($('#ag-once'), false);
+    show($('#ag-form'), $('#ag-form').classList.contains('hidden'));
+  });
+  $('#btn-create-agent').addEventListener('click', createAgentTokenUi);
+  $('#btn-ag-copy').addEventListener('click', async () => {
+    const text = $('#ag-token-text').textContent;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('ag.copied'));
+    } catch { /* ignore */ }
+  });
+  $('#btn-ag-done').addEventListener('click', () => {
+    show($('#ag-once'), false);
+    $('#ag-token-text').textContent = '';
+    $('#ag-token-qr').innerHTML = '';
+  });
+  $('#btn-new-station')?.addEventListener('click', () => {
+    show($('#ag-station-form'), $('#ag-station-form').classList.contains('hidden'));
+  });
+  $('#btn-create-station')?.addEventListener('click', createAgentStationUi);
   $('#btn-verify-issue').addEventListener('click', () =>
     issueDemoCredential('#verify-birthdate', $('#verify-msg'), refreshVerifyPane));
   $('#btn-verify-present').addEventListener('click', presentVerification);
@@ -1686,38 +2824,14 @@ async function init() {
   $('#sheet-network').addEventListener('click', (e) => { if (e.target === $('#sheet-network')) closeSheet(); });
   $$('.net-opt').forEach((b) => b.addEventListener('click', () => switchNetwork(b.dataset.net)));
 
-  document.addEventListener('copy', (event) => {
-    const text = fullAddressFromSelection();
-    if (!text) return;
-    event.preventDefault();
-    event.clipboardData?.setData('text/plain', text);
-    if (suppressCopyHook) return;
-    toast(t('copied'));
-    buzz();
-  });
-
   const copyAddress = async () => {
     try {
-      await copyText(state.address);
+      await navigator.clipboard.writeText(state.address || '');
       toast(t('copied'));
       buzz();
-    } catch {
-      selectVisibleAddress();
-      toast(t('copyFailed'));
-    }
+    } catch { toast('—'); }
   };
-  const copyAddressUnlessSelecting = (event) => {
-    const sel = document.getSelection();
-    if (sel && !sel.isCollapsed && event.currentTarget.contains(sel.anchorNode)) return;
-    copyAddress();
-  };
-  $('#addr-chip').addEventListener('click', copyAddressUnlessSelecting);
-  $('#addr-chip').addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    copyAddress();
-  });
-  $('#receive-address').addEventListener('click', copyAddressUnlessSelecting);
+  $('#addr-chip').addEventListener('click', copyAddress);
   $('#btn-copy').addEventListener('click', copyAddress);
   $('#btn-share').addEventListener('click', async () => {
     if (navigator.share) {
@@ -1728,57 +2842,34 @@ async function init() {
   if (!passkeySupported()) show($('#no-passkey'), true);
 
   stashAppLoginFromUrl();
+  readAppLoginFromUrl();
+  maybeHandleIlfMint();
+  maybeHandleIlfOwnerSign();
+
   try {
-    await ensureEmbedStorageAccess();
     const me = await api('/api/auth/me');
-    if (me.user) return enterWallet(me);
+    if (me.user) {
+      state.custodialMode = !!me.custodialMode;
+      if (me.needsWalletSetup) {
+        try {
+          await setupNonCustodialWallet();
+          me.address = (await api('/api/wallet/summary')).address;
+        } catch (err) {
+          show($('#view-auth'), true);
+          setMsg($('#auth-msg'), err.message);
+          return;
+        }
+      }
+      if (!me.address) {
+        show($('#view-auth'), true);
+        setMsg($('#auth-msg'), t('wallet.missing'));
+        return;
+      }
+      return enterWallet(me);
+    }
   } catch { /* nicht angemeldet */ }
-  maybeHandleAppLogin();
+  maybeHandleIlfShopLink();
   show($('#view-auth'), true);
 }
 
 init();
-
-// Atomic marketplace transactions: the engine supplies unsigned, simulated bytes.
-async function maybeHandleIlfMarket() {
-  const q = new URLSearchParams(location.search);
-  if (q.get('ilf_market')) sessionStorage.setItem('ob_ilf_market', JSON.stringify({
-    stage: q.get('ilf_market'), engine: q.get('engine'), return: q.get('return') }));
-  let pending;
-  try { pending = JSON.parse(sessionStorage.getItem('ob_ilf_market') || 'null'); } catch { return; }
-  if (!pending?.stage || !state.address) return;
-  goto('send');
-  const banner = $('#pay-banner'); banner.replaceChildren(); show(banner, true);
-  const text = document.createElement('p'); text.textContent = 'Marktplatz-Anfrage wird geprüft…'; banner.append(text);
-  let payload;
-  try { payload = await api('/api/ilf/market/payload', pending); }
-  catch (e) { text.textContent = e.message; return; }
-  const labels = { list: 'NFT zum Verkauf im Vertrag hinterlegen', buy: 'NFT kaufen — Zahlung und Übergabe gemeinsam', cancel: 'Angebot zurückziehen — NFT zurückerhalten' };
-  text.textContent = `${labels[payload.action]} (${payload.chain}). NFT: ${payload.nft_id}. Festpreis: ${Number(payload.price_nanos) / 1e9} IOTA.`;
-  const button = document.createElement('button'); button.className = 'primary'; button.textContent = 'Mit Passkey bestätigen'; banner.append(button);
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      let result;
-      if (state.selfCustody) {
-        const { keys } = await api('/api/wallet/custody');
-        const out = await getPrfOutput(keys.map(k => k.credential_id));
-        if (!out) throw new Error(t('sc.noprf'));
-        const row = keys.find(k => k.credential_id === out.credentialId);
-        if (!row) throw new Error(t('sc.nokey'));
-        const seed = await unwrapSeed(row.wrapped, out.prf);
-        let signatureB64;
-        try { signatureB64 = await signIotaTransactionBytes(b64ToU8(payload.tx_bytes_b64), seed); }
-        finally { seed.fill(0); }
-        result = await api('/api/wallet/tx/submit', { txBytesB64: payload.tx_bytes_b64, signatureB64, marketStage: pending.stage, engine: pending.engine });
-      } else {
-        result = await confirmAndSend({ kind: 'marketplace', engine: pending.engine, stage: pending.stage }, $('#send-msg'));
-      }
-      if (result.status !== 'success' || !result.digest) throw new Error('Transaktion nicht erfolgreich. Im Portal den Status prüfen.');
-      const url = new URL(pending.return);
-      if (url.origin !== new URL(pending.engine).origin) throw new Error('Ungültiges Rückkehrziel.');
-      url.searchParams.set('ob_market', pending.stage); url.searchParams.set('ob_market_digest', result.digest);
-      sessionStorage.removeItem('ob_ilf_market'); location.href = url.toString();
-    } catch (e) { setMsg($('#send-msg'), e.message); button.disabled = false; }
-  });
-}

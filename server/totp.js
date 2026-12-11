@@ -52,16 +52,24 @@ export function totpCode(secretB32, timeStep = Math.floor(Date.now() / 30000)) {
   return String(bin % 1_000_000).padStart(6, '0');
 }
 
-/** Prüft einen Code mit ±1 Zeitfenster-Toleranz (Uhrendrift). */
-export function verifyTotp(secretB32, code) {
+/**
+ * Zeitschritt, zu dem der Code passt (±1 Fenster Toleranz für Uhrendrift), sonst null.
+ * Für den Replay-Schutz den Schritt mit consumeTotpStep verbrauchen (server/totp-use.js).
+ */
+export function matchTotpStep(secretB32, code, nowMs = Date.now()) {
   const clean = String(code || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean)) return false;
-  const step = Math.floor(Date.now() / 30000);
+  if (!/^\d{6}$/.test(clean)) return null;
+  const step = Math.floor(nowMs / 30000);
   for (const s of [step, step - 1, step + 1]) {
     const expected = totpCode(secretB32, s);
-    if (timingSafeEqual(Buffer.from(expected), Buffer.from(clean))) return true;
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(clean))) return s;
   }
-  return false;
+  return null;
+}
+
+/** Prüft nur die Gültigkeit (ohne Replay-Schutz) – für die Einrichtung. */
+export function verifyTotp(secretB32, code) {
+  return matchTotpStep(secretB32, code) !== null;
 }
 
 /** otpauth://-URL für QR-Code-Einrichtung in Authenticator-Apps. */

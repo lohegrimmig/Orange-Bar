@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fügt signPersonalMessageForUser in eine ältere server/wallet.js ein."""
+"""Fügt signPersonalMessageForUser in eine ältere server/wallet.js ein.
+
+Nur für den ILF-Fork auf dem Live-Server. Wird bei Git-Deploys (git reset --hard)
+überschrieben – dauerhafte Lösung: Fork als Branch ins Repo, siehe docs/SECURITY.md 3.3.
+"""
 from pathlib import Path
 import sys
 

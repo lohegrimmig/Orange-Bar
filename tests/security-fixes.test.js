@@ -363,7 +363,7 @@ describe('4 · Mintly-Login-Secret ist nie der Master-Key', () => {
   test('ohne eigenes Secret: Fehler statt Fallback auf ORANGE_MASTER_KEY', () => {
     delete process.env.ORANGE_MINTLY_LOGIN_SECRET;
     assert.throws(() => mintlyLoginSecretFromEnv(), /nicht konfiguriert/);
-    assert.throws(() => mintLoginAttestation('0x' + '11'.repeat(32), 'n1'), /nicht konfiguriert/);
+    assert.throws(() => mintLoginAttestation('0x' + '11'.repeat(32), 'n1', 'https://app.example/cb'), /nicht konfiguriert/);
   });
 
   test('Secret gleich Master-Key → abgelehnt', () => {
@@ -380,7 +380,7 @@ describe('4 · Mintly-Login-Secret ist nie der Master-Key', () => {
     const secret = 'mintly-shared-secret-'.padEnd(40, 'x');
     process.env.ORANGE_MINTLY_LOGIN_SECRET = secret;
     const address = '0x' + 'AB'.repeat(32);
-    const { attest, exp } = mintLoginAttestation(address, 'nonce-1');
+    const { attest, exp } = mintLoginAttestation(address, 'nonce-1', 'https://app.example/cb');
     const expected = createHmac('sha256', secret).update(`${address.toLowerCase()}:nonce-1:${exp}`).digest('hex');
     assert.equal(attest, expected);
     const withMaster = createHmac('sha256', MASTER).update(`${address.toLowerCase()}:nonce-1:${exp}`).digest('hex');

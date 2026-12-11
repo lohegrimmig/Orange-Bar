@@ -7,6 +7,7 @@
 // veröffentlicht sind. Bis dahin: did:key + instanzsignierte Demo-Credentials,
 // die auf Mainnet-Projekten abgelehnt werden.
 import { Router } from 'express';
+import { clientIp } from '../client-ip.js';
 import { randomUUID } from 'node:crypto';
 import {
   generateAuthenticationOptions,
@@ -27,6 +28,7 @@ import { getUserDid, issueDemoAgeCredential, ensureInstanceIssuer } from '../ide
 import { verifyCredentialJwt } from '../identity/vc.js';
 import { evaluateAndGrant, policyCheck, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
 import { originAllowed } from '../projects.js';
+import { returnUrlFields } from '../return-url.js';
 
 export const identityRouter = Router();
 export const verifyRouter = Router();
@@ -59,11 +61,12 @@ verifyRouter.get('/request/:id', (req, res) => {
   res.json({
     id: vr.id, projectId: vr.project_id, policy: vr.policy_id,
     origin: vr.origin, status: expired ? 'expired' : vr.status,
+    ...returnUrlFields(req, getProject.get(vr.project_id)),
   });
 });
 
-// Nutzer lehnt ab.
-verifyRouter.post('/request/:id/reject', (req, res) => {
+// Nutzer lehnt ab – nur angemeldet (wie bei Zahlungsanfragen).
+verifyRouter.post('/request/:id/reject', requireAuth, (req, res) => {
   const vr = getVerifyRequest.get(req.params.id);
   if (!vr) return res.status(404).json({ error: 'Anfrage nicht gefunden.' });
   if (vr.status === 'pending') updateVerifyRequestStatus.run('rejected', vr.id);
@@ -91,7 +94,7 @@ identityRouter.get('/me', (req, res) => {
 // DEMO-Aussteller: Alters-Credential per Selbstauskunft (Geburtsdatum wird
 // NICHT gespeichert – nur die booleschen Flags landen im Credential).
 identityRouter.post('/demo-issue',
-  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `demo-issue:${req.ip}` }),
+  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `demo-issue:${clientIp(req)}` }),
   async (req, res) => {
     try {
       const meta = await issueDemoAgeCredential(req.user.id, req.body?.birthdate);

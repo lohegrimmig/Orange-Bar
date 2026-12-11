@@ -55,8 +55,8 @@ export const config = {
   facilitatorDemoPayTo: process.env.ORANGE_FACILITATOR_DEMO_PAYTO || '',
   facilitatorDemoAmountNanos: process.env.ORANGE_FACILITATOR_DEMO_AMOUNT_NANOS || '10000000', // 0,01 IOTA
 
-  // Nutzernamen, die zusätzlich Admin-Rechte bekommen (kommagetrennt).
-  // Unabhängig davon wird der allererste registrierte Nutzer Admin.
+  // Admins per User-ID (empfohlen) oder Nutzername, kommagetrennt. Zusätzlich:
+  // `npm run admin -- grant <nutzer>`. Der erste Nutzer wird NICHT mehr automatisch Admin.
   adminUsers: (process.env.ORANGE_ADMIN_USERS || '')
     .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 
