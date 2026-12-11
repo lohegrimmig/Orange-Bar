@@ -14,7 +14,7 @@
 
 ## v1.2.4 (December 2026) — Security fixes
 
-**In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable.
+**In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable. Security model, details and the review findings that are still open: **[docs/SECURITY.md](docs/SECURITY.md)** (German, with English summary).
 
 ### Security
 
@@ -382,6 +382,14 @@ server. The complete logic lives in [`public/prf.js`](public/prf.js) and
 | Private passkey key | Only in the device's secure element/authenticator | Only the device (after Face ID/fingerprint/device code) |
 | PRF-encrypted seed (`wrapped`) | Server SQLite, table `self_custody_keys` (one row per passkey: `user_id`, `credential_id`, `wrapped`) — schema in [`server/db.js`](server/db.js), migration v6 | Nobody without the matching passkey's PRF output — the server **cannot** decrypt it |
 | Plaintext seed | **Nowhere persistently** — it only exists transiently in browser RAM during setup/signing and is zeroed afterwards (`seed.fill(0)`) | – |
+
+**Proof of possession at setup (since v1.2.4):** with the freshly derived seed the
+device also signs the message
+`Orange-Bar wallet setup\nrp:<rpId>\nuser:<userId>\naddress:<address>` (IOTA personal
+message, `signPersonalMessage()` in `public/iota-sign.js`). The server derives the
+address from the public key itself and registers it only with a valid signature
+(`initSelfCustodyWallet()` in `server/wallet.js`, verified in `server/proof.js`), so
+nobody can claim someone else's address as their own.
 
 The encrypted blob is sent to the server via `POST /api/wallet/setup` (new
 accounts) or `…/custody/enable` / `…/custody/enroll` (migration / additional

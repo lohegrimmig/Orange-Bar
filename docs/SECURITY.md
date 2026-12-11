@@ -1,0 +1,97 @@
+# Orange-Bar – Sicherheit
+
+Stand: **v1.2.4 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
+behobenen Lücken, die **noch offenen** Punkte aus dem Security-Review und eine
+Betreiber-Checkliste zusammen.
+
+---
+
+## 1. Sicherheitsmodell in Kürze
+
+| Bereich | Mechanismus |
+|---|---|
+| Anmeldung | Passkeys (WebAuthn, `userVerification: required`), optional TOTP-2FA |
+| Nutzer-Wallet (Standard) | Non-Custodial: Seed per WebAuthn-PRF abgeleitet, auf dem Server nur PRF-verschlüsselt; der Browser signiert |
+| Besitz einer Adresse | Personal-Message-Signatur beim Wallet-Setup, Adresse serverseitig aus dem Public Key abgeleitet (v1.2.4) |
+| Zahlungen aus Spielen | Pay-Request → Passkey-Bestätigung; Status nur über die für diese Anfrage gebaute Transaktion (v1.2.4) |
+| Agenten | Gehashte Bearer-Tokens mit Scopes, Limits, Allowlists; Ausgaben nur aus separater Agent-Station |
+| Facilitator (x402) | Verify-only; Beweis = Digest + Einmal-Nonce + Signatur des Tx-Absenders (v1.2.4) |
+| Server-Geheimnisse | AES-256-GCM mit `ORANGE_MASTER_KEY` für Wallet-, Stations- und TOTP-Schlüssel |
+| Externer App-Login | HMAC mit eigenem `ORANGE_MINTLY_LOGIN_SECRET`, nie dem Master-Key (v1.2.4) |
+
+---
+
+## 2. Behoben in v1.2.4
+
+Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesichert.
+
+| # | Lücke | Auswirkung vorher | Fix |
+|---|---|---|---|
+| 1 | Wallet-Setup übernahm Adresse und Public Key ungeprüft vom Client | Fremde Adresse als eigene registrierbar → per App-Login (Mintly) als Opfer anmelden | Adresse wird aus dem Public Key abgeleitet; Signatur über Instanz, Nutzer und Adresse ist Pflicht (`server/proof.js`, `initSelfCustodyWallet`) |
+| 2 | `/api/wallet/tx/submit` setzte jede Zahlungsanfrage per beliebiger Tx auf `confirmed` | Spiel liefert Ware ohne Bezahlung aus (auch für fremde Anfragen) | Tx-Bytes werden in `/tx/build` an Anfrage und Nutzer gebunden und vor der Ausführung geprüft (`server/pay-binding.js`); Endzustände sind unveränderlich; NFT-Transfers erfüllen keine Anfrage |
+| 3 | Facilitator prüfte nur „irgendwann genug an `payTo` gezahlt“ | Front-Running fremder Zahlungen, Wiederverwenden alter Zahlungen, „Verbrennen“ fremder Belege über das öffentliche `/settle` | Einmal-Nonce + Signatur des Tx-Absenders + Tx jünger als Nonce; Nonce und Digest atomar verbraucht (`server/facilitator.js`) – **Breaking Change**, siehe `docs/FACILITATOR.md` |
+| 4 | Mintly-HMAC fiel ohne eigenes Secret auf `ORANGE_MASTER_KEY` zurück | Master-Key mit Drittanbieter geteilt | Kein Fallback; Secret Pflicht, ≥ 32 Zeichen, ≠ Master-Key (`mintlyLoginSecretFromEnv`) |
+
+Zusätzlich behoben: Bei der Self-Custody-Aktivierung konnte der Seed für einen bereits
+gelöschten Passkey verschlüsselt werden (siehe `docs/CUSTODIAL.md`).
+
+---
+
+## 3. Noch offen (aus dem Security-Review)
+
+Nach Priorität. Diese Punkte sind **nicht** behoben – vor Mainnet-Betrieb mit echtem Wert
+einplanen.
+
+### Hoch
+
+| Punkt | Risiko | Vorschlag |
+|---|---|---|
+| Erster registrierter Nutzer wird Admin | Wer eine frisch deployte Instanz zuerst erreicht, wird Admin; zwei gleichzeitige Registrierungen können beide Admin werden | Admins nur über `ORANGE_ADMIN_USERS` oder einen Bootstrap-Token |
+| `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session lässt sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Passkey-Schritt verlangen und prüfen, dass der Blob zum Schlüssel passt (z. B. Signatur mit dem entschlüsselten Schlüssel) |
+| Open Redirect über `?pay=…&return=…` und `verifyReturnUrl` | Weiterleitung von der Wallet-Domain auf beliebige Seiten (Phishing) | Rückleitung nur an Origins aus `projects.allowed_origins` bzw. `ORANGE_TRUSTED_APPS` |
+| Kein `trust proxy` | Hinter einem Reverse-Proxy teilen sich alle Nutzer ein Rate-Limit → Login per Bot blockierbar | `app.set('trust proxy', 1)`; für mehrere Instanzen ein gemeinsamer Store |
+| Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich; viele `innerHTML`-Zuweisungen | `helmet`, strikte CSP, `frame-ancestors 'none'`, `textContent` statt `innerHTML` |
+| Login-Attest in der URL (`ob_attest`) | Landet in History, Logs und Referrer | Fragment (`#`) oder Code-Austausch per Backchannel |
+
+### Mittel
+
+- `fetch` zur App-API ohne Timeout (`fetchMintlyChallenge`) – `AbortSignal.timeout(…)` setzen.
+- Login-Optionen mit Nutzername antworten bei unbekanntem Namen mit `404` → Nutzernamen erratbar.
+- `POST /api/pay/request/:id/reject` ohne Authentifizierung.
+- TOTP ohne Replay-Schutz (derselbe Code ist ca. 90 s gültig); TOTP-Secret liegt während der Einrichtung im Klartext in `challenges`.
+- Master-Key wird ohne `ORANGE_MASTER_KEY` automatisch neben der Datenbank (`data/`) abgelegt – in Produktion sollte der Start ohne Variable scheitern.
+- Deploy-Workflow vertraut dem SSH-Host-Key beim ersten Kontakt (`ssh-keyscan`) und hat kein Rollback.
+- Kein Skript zur Rotation des Master-Keys.
+
+### Architektur (Wartbarkeit mit Sicherheitsbezug)
+
+- Die Passkey-Prüfung (Challenge holen, prüfen, verbrauchen, verifizieren) ist an rund sechs Stellen kopiert – ein gemeinsamer Helper verhindert, dass ein Fix nur an einem Teil der Stellen landet.
+- Server-Patches per `scripts/patch-*.py` direkt auf dem Produktionsserver widersprechen dem Git-basierten Deploy (`git reset --hard`).
+
+---
+
+## 4. Checkliste für Betreiber
+
+- [ ] `ORANGE_MASTER_KEY` als Secret gesetzt (nicht die automatisch erzeugte `data/master.key`)
+- [ ] `ORANGE_MINTLY_LOGIN_SECRET` gesetzt, falls externer App-Login genutzt wird (≥ 32 Zeichen, ≠ Master-Key, gleicher Wert bei der App)
+- [ ] Master-Key rotiert, falls der Mintly-Login vor v1.2.4 ohne eigenes Secret lief
+- [ ] `ORANGE_ADMIN_USERS` gesetzt und die erste Registrierung nach dem Deploy selbst durchgeführt
+- [ ] Bestehende Wallets geprüft: `address` passt zum gespeicherten `public_key`
+- [ ] Spiele/Integrationen prüfen `ob_digest` zusätzlich on-chain (Empfänger, Betrag)
+- [ ] Facilitator-Clients senden `X-Payment-Nonce` und `X-Payment-Signature`
+- [ ] HTTPS mit HSTS am Reverse-Proxy; Security-Header ergänzt, solange die App sie nicht selbst setzt
+- [ ] `npm audit` geprüft (zuletzt: 3 Meldungen in Abhängigkeiten, noch nicht bewertet)
+
+---
+
+## 5. Tests
+
+```bash
+npm test             # Unit-Tests inkl. tests/security-fixes.test.js
+npm run test:e2e     # Browser-E2E, Custodial-Modus (inkl. Umstieg auf Self-Custody per PRF)
+npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besitznachweis)
+```
+
+---
+
+*English summary: v1.2.4 fixes four critical issues – unverified wallet addresses at setup (account takeover via external login), pay requests confirmable by any transaction, facilitator proofs not bound to the payer (front-running/replay/burning), and the master key used as a shared HMAC secret. Section 3 lists the review findings that are still open (admin bootstrap, `/custody/enable` without fresh passkey, open redirect, missing `trust proxy` and security headers, attestation in URL, and medium items); plan them before running on mainnet with real value.*

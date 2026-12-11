@@ -50,10 +50,27 @@ ORANGE_RP_ID=wallet.mintlylab.com
 ORANGE_ORIGINS=https://wallet.mintlylab.com,https://mintlylab.com
 ORANGE_MASTER_KEY=<32-Byte-Hex, geheim halten>
 ORANGE_TRUSTED_APPS=https://mintlylab.com,...
-ORANGE_MINTLY_LOGIN_SECRET=<falls Mintly HMAC-Login>
+ORANGE_MINTLY_LOGIN_SECRET=<Pflicht für Mintly-Login: ≥ 32 Zeichen, z. B. openssl rand -hex 32, ≠ ORANGE_MASTER_KEY>
 ```
 
+> **Ab v1.2.4:** Ohne `ORANGE_MINTLY_LOGIN_SECRET` gibt es keinen Fallback mehr auf den
+> Master-Key – der Mintly-Login schlägt dann fehl. Das Secret **vor** dem Deploy auf dem
+> Wallet-Server **und** im Mintly-Backend setzen (gleicher Wert). Lief der Login bisher
+> ohne eigenes Secret, kennt Mintly den Master-Key: dann zusätzlich den Master-Key
+> rotieren (alle verschlüsselten Schlüssel neu verschlüsseln – noch ohne Skript).
+
 Nach dem Neustart: `curl -sS https://wallet.mintlylab.com/api/health` – sollte `ok: true` und **`version`** aus `package.json` liefern.
+
+Im Server-Log darf **keine** Zeile `Externer App-Login (HMAC) deaktiviert` stehen – sonst
+fehlt das Secret oder es ist zu kurz bzw. gleich dem Master-Key.
+
+### Checkliste Update auf v1.2.4
+
+- [ ] `ORANGE_MINTLY_LOGIN_SECRET` auf Wallet-Server und Mintly-Backend gesetzt (gleicher Wert)
+- [ ] Bei bisher fehlendem Secret: Master-Key-Rotation eingeplant
+- [ ] Mintly-Backend und ILF-Bridge: Logins weiter mit HMAC über `<adresse lower case>:<nonce>:<exp>` – Format unverändert
+- [ ] Facilitator-Nutzer informiert: Beweise brauchen jetzt Nonce + Signatur (siehe `docs/FACILITATOR.md`)
+- [ ] `sw.js` live = **v17** (oder höher)
 
 ## 3. Nach dem Deploy: Clients (Handy / Mintly-In-App-Browser)
 
@@ -109,7 +126,7 @@ Implementierung: **`server/lib/mintlyShopLink.js`** + Einbau in ILF laut **`cont
 
 ## 7. Kurz-Checkliste NFT-Layout
 
-- [ ] Live `sw.js` = **v10** (oder höher)
+- [ ] Live `sw.js` = **v17** (oder höher; v10 war der Stand des NFT-Layouts)
 - [ ] `style.css` enthält `.creature-row` / `.creature-chip`
 - [ ] NFT-Tab zeigt **„Kreaturen“** / **„Weitere NFTs“** (keine rohen Keys `home.creatures`)
 - [ ] Kacheln ca. **5–7 pro Zeile** auf iPhone, nicht halbe Bildschirmbreite pro NFT

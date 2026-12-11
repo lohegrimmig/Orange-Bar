@@ -60,6 +60,13 @@ Der Server ruft `POST {appApiBase}/auth/wallet/challenge` mit `{ "address": "0x�
 
 HMAC-Payload (Non-Custodial): `<address lower case>:<nonce>:<exp unix>` — wie in `server/routes/external.js`.
 
+**Was die Attestation garantiert (seit v1.2.4):** Orange-Bar bestätigt nur Adressen, deren
+Besitz beim Wallet-Setup per Signatur nachgewiesen wurde – der Server leitet die Adresse
+selbst aus dem Public Key ab. Vor v1.2.4 konnte ein Nutzer eine fremde Adresse
+registrieren, und die Attestation hätte sie als seine bestätigt. Apps, die Konten über die
+Adresse zuordnen, sollten Logins mit Attestationen aus der Zeit vor dem Update entsprechend
+kritisch sehen.
+
 ---
 
 ## 4. App-Backend nach Redirect
@@ -68,6 +75,18 @@ HMAC-Payload (Non-Custodial): `<address lower case>:<nonce>:<exp unix>` — wie 
 2. Challenge/Nonce prüfen, Attest oder Signatur verifizieren, Session ausstellen.
 
 `ORANGE_MINTLY_LOGIN_SECRET` auf **Wallet und App** identisch.
+
+**Anforderungen an das Secret (seit v1.2.4):**
+
+- Pflicht für den Login im Non-Custodial-Modus – es gibt **keinen** Fallback mehr auf
+  `ORANGE_MASTER_KEY`. Fehlt es, warnt der Server beim Start und der Login antwortet mit
+  einem Fehler.
+- Mindestens 32 Zeichen, z. B. `openssl rand -hex 32`.
+- Darf **nicht** gleich `ORANGE_MASTER_KEY` sein. Das Secret wird mit der App geteilt;
+  der Master-Key verschlüsselt alle Wallet-, Stations- und TOTP-Schlüssel des Servers und
+  darf den Server nie verlassen.
+- Wer bisher ohne eigenes Secret gearbeitet hat, hat der App faktisch den Master-Key
+  gegeben: neues Secret auf beiden Seiten setzen **und** den Master-Key rotieren.
 
 ---
 
@@ -82,7 +101,7 @@ Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL e
 | Variable | Wo |
 |----------|-----|
 | `ORANGE_TRUSTED_APPS` | Orange-Bar-Server |
-| `ORANGE_MINTLY_LOGIN_SECRET` | Orange-Bar + App-Backend |
+| `ORANGE_MINTLY_LOGIN_SECRET` | Orange-Bar + App-Backend (Pflicht, ≥ 32 Zeichen, ≠ Master-Key) |
 | `ORANGE_RP_ID` / `ORANGE_ORIGINS` | WebAuthn |
 
 ---

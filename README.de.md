@@ -14,7 +14,7 @@
 
 ## v1.2.4 (Dezember 2026) — Security-Fixes
 
-**Kurz:** Ein Security-Review hat vier kritische Lücken gefunden. Alle sind behoben und mit Regressionstests abgesichert (`tests/security-fixes.test.js`, 22 Tests). Dazu kommen ein App-Fix bei der Self-Custody-Aktivierung, verständlichere Fehlermeldungen und ein E2E-Test, der jetzt auch den Non-Custodial-Modus vollständig prüft. **Vor dem Update die Upgrade-Hinweise unten lesen** – es gibt einen Breaking Change und eine Pflicht-Variable.
+**Kurz:** Ein Security-Review hat vier kritische Lücken gefunden. Alle sind behoben und mit Regressionstests abgesichert (`tests/security-fixes.test.js`, 22 Tests). Dazu kommen ein App-Fix bei der Self-Custody-Aktivierung, verständlichere Fehlermeldungen und ein E2E-Test, der jetzt auch den Non-Custodial-Modus vollständig prüft. **Vor dem Update die Upgrade-Hinweise unten lesen** – es gibt einen Breaking Change und eine Pflicht-Variable. Sicherheitsmodell, Details und die noch offenen Review-Punkte: **[docs/SECURITY.md](docs/SECURITY.md)**.
 
 ### Sicherheit
 
@@ -389,6 +389,14 @@ Server. Die komplette Logik steckt in [`public/prf.js`](public/prf.js) und
 | Privater Passkey-Schlüssel | Nur im Secure-Element/Authenticator des Geräts | Nur das Gerät (nach Face ID/Fingerabdruck/Code) |
 | PRF-verschlüsselter Seed (`wrapped`) | Server-SQLite, Tabelle `self_custody_keys` (eine Zeile pro Passkey: `user_id`, `credential_id`, `wrapped`) — Schema in [`server/db.js`](server/db.js), Migration v6 | Niemand ohne die PRF-Ausgabe des passenden Passkeys — der Server kann ihn **nicht** entschlüsseln |
 | Klartext-Seed | **Nirgends dauerhaft** — er existiert nur flüchtig im Browser-RAM während Setup/Signierung und wird danach genullt (`seed.fill(0)`) | – |
+
+**Besitznachweis beim Setup (seit v1.2.4):** Mit dem frisch abgeleiteten Seed
+signiert das Gerät zusätzlich die Nachricht
+`Orange-Bar wallet setup\nrp:<rpId>\nuser:<userId>\naddress:<adresse>` (IOTA Personal
+Message, `signPersonalMessage()` in `public/iota-sign.js`). Der Server leitet die
+Adresse selbst aus dem Public Key ab und registriert sie nur mit gültiger Signatur
+(`initSelfCustodyWallet()` in `server/wallet.js`, Prüfung in `server/proof.js`).
+So kann niemand eine fremde Adresse als seine eigene eintragen.
 
 Der verschlüsselte Blob geht per `POST /api/wallet/setup` (Neuanlage) bzw.
 `…/custody/enable` / `…/custody/enroll` (Migration / weiteres Gerät) an den
