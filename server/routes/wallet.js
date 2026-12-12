@@ -20,10 +20,11 @@ import {
   sendIota, sendObject, isValidAddress, NANOS_PER_IOTA,
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
   buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
-  initSelfCustodyWallet, payRequestStatusFromChain,
+  initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
 } from '../wallet.js';
 import { requireAuth } from '../session.js';
 import { policyCheck } from '../identity/policy.js';
+import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
 
 export const walletRouter = Router();
 walletRouter.use(requireAuth);
@@ -51,6 +52,14 @@ const requireServerKey = (req, res, next) => {
   }
   next();
 };
+
+const CUSTODY_TICKET_TTL = 300;
+
+/** PRF-verschlüsselter Seed: base64(iv 12 ‖ AES-GCM(Seed 32) ‖ Tag 16) = 60 Byte. */
+export function isWrappedSeed(wrapped) {
+  if (typeof wrapped !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(wrapped)) return false;
+  return Buffer.from(wrapped, 'base64').length === 60;
+}
 
 const userNetwork = (req) => req.user.network || config.iotaNetwork;
 
@@ -218,6 +227,7 @@ walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
     }
     res.json({ ok: true, ...result, tx });
   } catch (err) {
+    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion fehlgeschlagen: ${err.message}` });
   }
 });
@@ -247,7 +257,7 @@ walletRouter.post('/setup', async (req, res) => {
   if (getWalletByUser.get(req.user.id)) {
     return res.status(409).json({ error: 'Wallet existiert bereits.' });
   }
-  const { credentialId, address, wrapped, publicKeyB64 } = req.body || {};
+  const { credentialId, address, wrapped, publicKeyB64, proofSignatureB64 } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) {
     return res.status(403).json({ error: 'Passkey gehört nicht zu diesem Konto.' });
@@ -259,11 +269,12 @@ walletRouter.post('/setup', async (req, res) => {
     return res.status(400).json({ error: 'Ungültiger Public Key.' });
   }
   try {
-    const result = initSelfCustodyWallet(req.user.id, {
+    const result = await initSelfCustodyWallet(req.user.id, {
       address: String(address || ''),
       publicKey,
       credentialId: cred.id,
       wrapped: String(wrapped || ''),
+      proofSignature: String(proofSignatureB64 || ''),
     });
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -306,17 +317,33 @@ walletRouter.post('/custody/export/verify', requireServerKey, (req, res) => {
   }).then((verification) => {
     if (!verification.verified) return res.status(401).json({ error: 'Bestätigung fehlgeschlagen.' });
     updateCredentialCounter.run(verification.authenticationInfo.newCounter, cred.id);
-    res.json({ seedHex: exportSeedHex(req.user.id) });
+    // Einmal-Ticket fürs Aktivieren: bindet den unumkehrbaren Schritt an diese
+    // Passkey-Bestätigung (eine gestohlene Session allein reicht nicht mehr).
+    const enableTicket = randomUUID();
+    insertChallenge.run(enableTicket, 'custody-enable', req.user.id, cred.id, null, now() + CUSTODY_TICKET_TTL);
+    res.json({ seedHex: exportSeedHex(req.user.id), enableTicket });
   }).catch((err) => res.status(400).json({ error: `Passkey-Prüfung fehlgeschlagen: ${err.message}` }));
 });
 
 // Self-Custody aktivieren: verschlüsselten Seed für den aktuellen Passkey ablegen
 // und den serverseitigen Schlüssel löschen (Punkt ohne Rückkehr).
+// Voraussetzung: enableTicket aus /custody/export/verify (frische Passkey-Bestätigung,
+// derselbe Passkey, max. 5 Minuten alt, einmalig).
 walletRouter.post('/custody/enable', requireServerKey, (req, res) => {
-  const { credentialId, wrapped } = req.body || {};
+  const { credentialId, wrapped, enableTicket } = req.body || {};
+  const ticket = getChallenge.get(String(enableTicket || ''));
+  if (!ticket || ticket.kind !== 'custody-enable' || ticket.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'Bitte erneut mit dem Passkey bestätigen.', code: 'custody-ticket' });
+  }
+  deleteChallenge.run(ticket.id);
+  if (ticket.expires_at < now()) {
+    return res.status(403).json({ error: 'Bestätigung abgelaufen – bitte erneut starten.', code: 'custody-ticket' });
+  }
   const cred = getCredentialById.get(String(credentialId || ''));
-  if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
-  if (typeof wrapped !== 'string' || wrapped.length < 20) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (!cred || cred.user_id !== req.user.id || cred.id !== ticket.challenge) {
+    return res.status(403).json({ error: 'Falscher Passkey.' });
+  }
+  if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
   enableSelfCustody(req.user.id, cred.id, wrapped);
   res.json({ ok: true });
 });
@@ -326,7 +353,7 @@ walletRouter.post('/custody/enroll', (req, res) => {
   const { credentialId, wrapped } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
-  if (typeof wrapped !== 'string' || wrapped.length < 20) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
   try {
     enrollSelfCustodyDevice(req.user.id, cred.id, wrapped);
     res.json({ ok: true });
@@ -336,6 +363,12 @@ walletRouter.post('/custody/enroll', (req, res) => {
 });
 
 // Legacy-Konto aus der Custodial-Zeit: kann erst nach der Migration selbst signieren.
+// Leeres/zu kleines Wallet: verständliche Meldung + Code statt roher SDK-Text.
+const insufficientFunds = (res) => res.status(400).json({
+  error: 'Nicht genug Guthaben für Betrag und Gas (Transaktionsgebühr).',
+  code: 'insufficient-balance',
+});
+
 const notSelfCustody = (res) => res.status(400).json({
   error: 'Kein Self-Custody-Wallet – dieses Konto stammt noch aus dem Custodial-Modus. Bitte unter Mehr → Sicherheit auf Self-Custody umstellen.',
   code: 'not-self-custody',
@@ -347,10 +380,14 @@ walletRouter.post('/tx/build', async (req, res) => {
   const { to, amountNanos, objectId, payRequestId } = req.body || {};
   const network = userNetwork(req);
   let txMeta = null;
+  let pr = null;
   if (payRequestId) {
-    const pr = getPayRequest.get(String(payRequestId));
+    pr = getPayRequest.get(String(payRequestId));
     if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
       return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.' });
+    }
+    if (objectId) {
+      return res.status(400).json({ error: 'Zahlungsanfragen können nur mit IOTA bezahlt werden.' });
     }
     txMeta = { payRequestId: pr.id, payOrigin: pr.origin };
   }
@@ -367,8 +404,7 @@ walletRouter.post('/tx/build', async (req, res) => {
     let amount;
     try { amount = BigInt(amountNanos); } catch { amount = 0n; }
     if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
-    if (payRequestId) {
-      const pr = getPayRequest.get(String(payRequestId));
+    if (pr) {
       if (pr.to_address !== to || pr.amount !== amount.toString()) {
         return res.status(400).json({ error: 'Zahlungsanfrage passt nicht zur Transaktion.' });
       }
@@ -384,11 +420,20 @@ walletRouter.post('/tx/build', async (req, res) => {
       }
     }
     const txBytesB64 = await buildTransferBytes(network, getAddress(req.user.id), to, amount.toString());
+    if (pr) {
+      bindPayRequestTx({
+        userId: req.user.id,
+        payRequestId: pr.id,
+        txBytesB64,
+        expiresAt: Math.min(pr.expires_at, now() + config.txChallengeTtlSeconds),
+      });
+    }
     res.json({
       txBytesB64,
       tx: { kind: 'iota', to, amountNanos: amount.toString(), network, ...txMeta },
     });
   } catch (err) {
+    if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion konnte nicht gebaut werden: ${err.message}` });
   }
 });
@@ -398,9 +443,21 @@ walletRouter.post('/tx/submit', async (req, res) => {
   if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
   const { txBytesB64, signatureB64, payRequestId } = req.body || {};
   if (!txBytesB64 || !signatureB64) return res.status(400).json({ error: 'Fehlende Signaturdaten.' });
+  // Mit payRequestId nur Bytes akzeptieren, die /tx/build für genau diese Anfrage
+  // gebaut hat – geprüft BEVOR irgendetwas on-chain ausgeführt wird.
+  let binding = null;
+  if (payRequestId) {
+    const pr = getPayRequest.get(String(payRequestId));
+    if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
+      return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.', code: 'pay-request' });
+    }
+    binding = checkPayRequestTx({ userId: req.user.id, payRequestId: pr.id, txBytesB64 });
+    if (!binding.ok) return res.status(400).json({ error: binding.error, code: 'pay-request-mismatch' });
+  }
   try {
     const result = await submitSignedTransaction(userNetwork(req), txBytesB64, signatureB64);
-    if (payRequestId) {
+    if (binding) {
+      consumePayRequestTx(binding.id);
       updatePayRequestStatus.run(
         payRequestStatusFromChain(result.status, result.digest),
         result.digest,

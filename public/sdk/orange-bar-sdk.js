@@ -125,6 +125,61 @@
     }
 
     /**
+     * Zur Orange-Bar navigieren, um die Wallet mit einer externen App zu verknüpfen
+     * (Passkey-Bestätigung). `api` und `returnUrl` müssen auf der Orange-Bar-Instanz
+     * in ORANGE_TRUSTED_APPS freigeschaltet sein.
+     * @param {object} opts
+     * @param {string} opts.api  Basis-URL der App-API (z. B. https://spiel.example/api).
+     * @param {string} [opts.returnUrl] Callback auf der App (Standard: aktuelle Seite).
+     * @param {'login'|'payout'} [opts.mode='login']  login = Challenge signieren;
+     *   payout = nur Wallet-Adresse zurückgeben.
+     */
+    openWalletLogin({ api, returnUrl, mode = 'login' } = {}) {
+      const apiBase = String(api || '').trim();
+      if (!apiBase) throw new Error('OrangeBar: api fehlt.');
+      const back = encodeURIComponent(returnUrl || window.location.href);
+      const modeQ = mode === 'payout' ? '&mode=payout' : '';
+      window.location.href =
+        `${this.baseUrl}/?app_login=1&api=${encodeURIComponent(apiBase)}&return=${back}${modeQ}`;
+    }
+
+    /**
+     * Nach Rückkehr von openWalletLogin() aufrufen. Liest ob_login/ob_payout-Parameter,
+     * räumt die URL auf.
+     * @returns {null|{ kind: 'login'|'payout', address: string, nonce?: string,
+     *   signature?: string, attest?: string, exp?: string, displayName?: string }}
+     */
+    checkLoginReturn() {
+      const params = new URLSearchParams(window.location.search);
+      const isLogin = params.get('ob_login') === '1';
+      const isPayout = params.get('ob_payout') === '1';
+      if (!isLogin && !isPayout) return null;
+
+      const address = params.get('ob_address') || '';
+      if (!address) return null;
+
+      const result = {
+        kind: isPayout ? 'payout' : 'login',
+        address,
+        nonce: params.get('ob_nonce') || undefined,
+        signature: params.get('ob_signature') || undefined,
+        attest: params.get('ob_attest') || undefined,
+        exp: params.get('ob_exp') || undefined,
+        displayName: params.get('ob_display_name') || undefined,
+      };
+
+      const keys = [
+        'ob_login', 'ob_payout', 'ob_address', 'ob_nonce', 'ob_signature',
+        'ob_attest', 'ob_exp', 'ob_display_name',
+      ];
+      for (const k of keys) params.delete(k);
+      const clean = window.location.pathname
+        + (params.toString() ? `?${params}` : '') + window.location.hash;
+      window.history.replaceState({}, '', clean);
+      return result;
+    }
+
+    /**
      * Beim Zurückkehren aus dem Redirect-Modus aufrufen (z. B. beim Laden der
      * Spielseite). Liest ?ob_pay/?ob_verify & ?ob_status aus der URL, holt bei
      * Bedarf den finalen Status nach und räumt die URL auf.

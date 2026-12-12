@@ -66,6 +66,13 @@
           <button id="btn-wallet-setup" class="primary big" data-i18n="wallet.setupBtn">Jetzt noch einmal bestätigen</button>
           <p class="wallet-setup-hint" data-i18n="wallet.tapSetupHint">Auf dem iPhone ist das normal: zweimal kurz bestätigen. Nicht auf „Abbrechen“ tippen und die Seite in Safari offen lassen.</p>
         </div>
+        <div id="prf-fail-panel" class="prf-fail-panel hidden" role="alert">
+          <p class="prf-fail-title" id="prf-fail-title"></p>
+          <p class="prf-fail-detail small" id="prf-fail-detail"></p>
+          <p class="prf-fail-phone small" id="prf-fail-phone"></p>
+          <div id="prf-fail-qr" class="prf-fail-qr" aria-hidden="true"></div>
+          <p class="prf-fail-qr-caption muted small" data-i18n="sc.noprfQrCaption">QR: gleiche Seite auf dem Handy öffnen</p>
+        </div>
         <p class="muted small center-text" data-i18n="auth.unlock">Bestätige mit Gesicht, Fingerabdruck oder Geräte-Code. Auf dem iPhone kann das beim ersten Mal zweimal nötig sein — das ist normal.</p>
         <p id="auth-msg" class="msg" role="status"></p>
         <p id="non-custodial-note" class="muted small center-text hidden" data-i18n="mode.nonCustodialNote">
@@ -230,6 +237,8 @@
           <select id="lang-select" class="select"></select>
         </div>
 
+        <h2 class="settings-section" data-i18n="set.sectionAccount">Mein Konto</h2>
+
         <div class="card glass">
           <h2 data-i18n="set.network">Netzwerk</h2>
           <p class="muted small" data-i18n="set.netsame">Dieselbe Adresse gilt auf allen Netzwerken.</p>
@@ -300,6 +309,8 @@
           <p id="id-msg" class="msg" role="status"></p>
         </div>
 
+        <h2 class="settings-section" data-i18n="set.sectionAgents">Agenten &amp; Integration</h2>
+
         <!-- KI-Agenten (Phase 2) – Propose-only Tokens -->
         <div class="card glass">
           <h2 data-i18n="ag.title">Agents</h2>
@@ -347,6 +358,7 @@
             <div class="field">
               <label for="ag-project" data-i18n="ag.project">Project ID (optional)</label>
               <input id="ag-project" data-i18n-ph="ag.projectPh" placeholder="proj_…" />
+              <p class="muted small" data-i18n="ag.projectHint">Restricts this agent token — not the same as creating a Barkeeper project below.</p>
             </div>
             <div class="field">
               <label for="ag-allowed" data-i18n="ag.allowed">Allowed addresses (one per line, empty = any)</label>
@@ -400,12 +412,16 @@
           <p id="ag-station-msg" class="msg" role="status"></p>
         </div>
 
+        <h2 class="settings-section" data-i18n="set.sectionBarkeeper">Barkeeper (dein Spiel/Projekt)</h2>
+
         <!-- Barkeeper: eigene Projekte & Gas Station -->
-        <div class="card glass admin">
+        <div id="bk-card" class="card glass admin hidden">
           <h2>🍹 <span data-i18n="bk.title">Barkeeper</span></h2>
           <p class="muted small" data-i18n="bk.intro">Binde Orange-Bar in dein Spiel/Projekt ein.
             Als Barkeeper betreibst du eine eigene Gas Station und legst fest, wie oft ein
             Nutzer daraus Gas beziehen darf.</p>
+          <p class="muted small" data-i18n="bk.instanceHint">Projekt-ID und SDK-baseUrl gelten nur auf dieser Orange-Bar-Installation.</p>
+          <p class="muted small" data-i18n="bk.secretNote">Das Projekt-Secret wird nur einmal angezeigt. Die Einbindung im Spiel nutzt die Projekt-ID; optional kann das Secret später für serverseitige APIs genutzt werden.</p>
           <div id="project-list" class="project-list"></div>
           <button id="btn-new-project" class="secondary" data-i18n="bk.new">＋ Neues Projekt erstellen</button>
           <div id="new-project-form" class="totp-setup hidden">
@@ -424,6 +440,10 @@
             <button id="btn-create-project" class="primary" data-i18n="bk.create">Projekt anlegen</button>
           </div>
           <p id="project-msg" class="msg" role="status"></p>
+        </div>
+
+        <div id="bk-denied" class="card glass hidden">
+          <p class="muted small" id="bk-denied-text"></p>
         </div>
 
         <div class="card glass">

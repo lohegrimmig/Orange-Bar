@@ -381,6 +381,13 @@ textarea {
 }
 textarea:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
 
+/* ---------- Einstellungen: Abschnitte ---------- */
+.settings-section {
+  font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); margin: 1.25rem 0 0.5rem; padding: 0 2px;
+}
+#pane-settings .settings-section:first-of-type { margin-top: 0; }
+
 /* ---------- Barkeeper-Projekte ---------- */
 .project-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
 .project {
@@ -553,5 +560,44 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 0.8rem;
   line-height: 1.4;
   color: var(--muted);
+  text-align: center;
+}
+
+/* ---------- PRF fehlgeschlagen: klarer Hinweis + Handy-QR ---------- */
+.prf-fail-panel {
+  margin: 12px 0 4px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 120, 90, 0.45);
+  background: rgba(255, 120, 90, 0.08);
+  text-align: left;
+}
+.prf-fail-title {
+  margin: 0 0 8px;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #ff8a6a;
+  line-height: 1.35;
+}
+.prf-fail-detail, .prf-fail-phone {
+  margin: 0 0 8px;
+  line-height: 1.45;
+  color: var(--text, #f2f2f2);
+}
+.prf-fail-phone { opacity: 0.92; }
+.prf-fail-qr {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0 6px;
+}
+.prf-fail-qr svg {
+  width: min(180px, 70vw);
+  height: auto;
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px;
+}
+.prf-fail-qr-caption {
+  margin: 0;
   text-align: center;
 }

@@ -45,3 +45,26 @@ test('Signatur hat das erwartete Format (Flag 0x00 || 64 Sig || 32 PubKey)', asy
   assert.equal(raw.length, 97);
   assert.equal(raw[0], 0x00);
 });
+
+test('Personal-Message-Signatur ist byte-identisch zum SDK (Besitznachweis Wallet-Setup)', async () => {
+  const { signPersonalMessage, walletSetupMessage } = await import('../public/iota-sign.js');
+  const server = await import('../server/proof.js');
+  for (let i = 0; i < 10; i++) {
+    const kp = new Ed25519Keypair();
+    const address = kp.getPublicKey().toIotaAddress();
+    // Client- und Server-Nachricht müssen identisch sein.
+    const args = { rpId: 'wallet.example.com', userId: `user-${i}`, address: address.toUpperCase().replace('0X', '0x') };
+    assert.equal(walletSetupMessage(args), server.walletSetupMessage(args));
+    const msg = walletSetupMessage(args);
+    const mine = await signPersonalMessage(msg, seedOf(kp));
+    const sdk = (await kp.signPersonalMessage(new TextEncoder().encode(msg))).signature;
+    assert.equal(mine, sdk);
+  }
+  // Lange Nachricht (> 127 Byte → mehrbytige ULEB128-Länge)
+  const kp = new Ed25519Keypair();
+  const long = 'x'.repeat(300);
+  assert.equal(
+    await signPersonalMessage(long, seedOf(kp)),
+    (await kp.signPersonalMessage(new TextEncoder().encode(long))).signature,
+  );
+});

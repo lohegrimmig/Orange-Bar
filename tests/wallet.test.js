@@ -3,14 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { freshImport } from './helpers/fresh-import.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'ob-test-'));
 process.env.ORANGE_DB_PATH = join(dir, 'test.db');
 process.env.ORANGE_MASTER_KEY = '22'.repeat(32);
 process.env.ORANGE_CUSTODIAL_MODE = '1';
+delete process.env.ORANGE_BARKEEPER_MODE;
 
-const { createWalletForUser, loadKeypair, getAddress, isValidAddress, payRequestStatusFromChain, txStatusFromResponse } = await import('../server/wallet.js');
-const { insertUser, now } = await import('../server/db.js');
+const {
+  createWalletForUser, loadKeypair, getAddress, isValidAddress,
+  payRequestStatusFromChain, txStatusFromResponse,
+  collectionHintFromObject, displayFromObject,
+} = await freshImport('server/wallet.js');
+const { insertUser, now } = await freshImport('server/db.js');
 
 test('Wallet wird erzeugt und Keypair lässt sich wieder laden', () => {
   insertUser.run('user-1', 'tester', 'tester', now(), 0);
@@ -37,8 +43,7 @@ test('payRequestStatusFromChain mappt Chain-Status', () => {
   assert.equal(txStatusFromResponse({ effects: { status: { status: 'success' } } }), 'success');
 });
 
-test('collectionHintFromObject liest Sammlung aus Display/Feldern', async () => {
-  const { collectionHintFromObject } = await import('../server/wallet.js');
+test('collectionHintFromObject liest Sammlung aus Display/Feldern', () => {
   assert.equal(
     collectionHintFromObject({ display: { data: { collectionName: 'Pixel Worlds' } } }),
     'Pixel Worlds',
@@ -55,8 +60,7 @@ test('collectionHintFromObject liest Sammlung aus Display/Feldern', async () => 
   );
 });
 
-test('displayFromObject nutzt Display oder Move-Felder (Mintly ForgeCard)', async () => {
-  const { displayFromObject } = await import('../server/wallet.js');
+test('displayFromObject nutzt Display oder Move-Felder (Mintly ForgeCard)', () => {
   assert.equal(displayFromObject({ display: { data: { name: 'A', image_url: 'https://x/a.png' } } }).name, 'A');
   const mintly = displayFromObject({
     display: { data: null },
@@ -68,4 +72,11 @@ test('displayFromObject nutzt Display oder Move-Felder (Mintly ForgeCard)', asyn
   assert.equal(mintly.name, 'Artefakt 13');
   assert.equal(mintly.image_url, 'https://mintlylab.com/x.png');
   assert.equal(mintly.description, 'common');
+});
+test('isInsufficientFundsError erkennt leere Wallets (SDK-/Node-Meldungen)', async () => {
+  const { isInsufficientFundsError } = await import('../server/wallet.js');
+  assert.equal(isInsufficientFundsError(new Error('No valid gas coins found for the transaction.')), true);
+  assert.equal(isInsufficientFundsError(new Error('InsufficientCoinBalance in command 0')), true);
+  assert.equal(isInsufficientFundsError(new Error('fetch failed')), false);
+  assert.equal(isInsufficientFundsError(new Error('Invalid signature')), false);
 });

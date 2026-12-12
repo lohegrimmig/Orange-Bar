@@ -15,8 +15,9 @@ import {
 import {
   createAgentStation, listAgentStations, updateStationPolicy, removeAgentStation,
   listStationPayments, payFromStation, normalizeStationOpts,
-  MAX_STATIONS_PER_USER,
+  MAX_STATIONS_PER_USER, signStationPaymentProof,
 } from '../agent-station.js';
+import { NONCE_RE } from '../facilitator.js';
 import {
   insertPayRequest, getPayRequest, getProject, now,
   getCredentialById, getCredentialsByUser, updateCredentialCounter,
@@ -401,7 +402,10 @@ agentRouter.post(
   rateLimit({ windowMs: 60_000, max: 30 }),
   requireAgent('station_spend'),
   async (req, res) => {
-    const { to, amountNanos, memo, stationId, idempotencyKey } = req.body || {};
+    const { to, amountNanos, memo, stationId, idempotencyKey, x402Nonce } = req.body || {};
+    if (x402Nonce != null && !(typeof x402Nonce === 'string' && NONCE_RE.test(x402Nonce))) {
+      return res.status(400).json({ error: 'Ungültige x402Nonce.', code: 'nonce' });
+    }
     const bound = req.agentAuth.row.station_id;
     const sid = bound || stationId;
     if (!sid) {
@@ -435,6 +439,22 @@ agentRouter.post(
       return res.status(status).json({ error: result.error, code: result.code, paymentId: result.paymentId });
     }
 
+    // x402: Zahlungsbeweis mit dem Stations-Schlüssel signieren – ausschließlich
+    // für den Digest, den diese Zahlung gerade (oder per Idempotenz-Replay) erzeugt hat.
+    let paymentSignature;
+    if (x402Nonce) {
+      try {
+        paymentSignature = await signStationPaymentProof({
+          userId: req.user.id, stationId: result.stationId, nonce: x402Nonce, digest: result.digest,
+        });
+      } catch (err) {
+        return res.status(500).json({
+          error: `Zahlung erfolgt, Beweis-Signatur fehlgeschlagen: ${err.message}`,
+          code: 'proof', digest: result.digest, paymentId: result.paymentId,
+        });
+      }
+    }
+
     if (!result.replay) {
       pushToUser(req.user.id, {
         title: 'Orange-Bar',
@@ -449,6 +469,7 @@ agentRouter.post(
       paymentId: result.paymentId,
       stationId: result.stationId,
       replay: !!result.replay,
+      paymentSignature,
       hint: result.replay
         ? 'Idempotency-Key bereits verwendet – vorheriges Ergebnis zurückgegeben, keine neue Zahlung ausgelöst.'
         : 'Zahlung aus Agent-Station (nicht aus User-Wallet).',

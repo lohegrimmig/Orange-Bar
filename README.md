@@ -12,6 +12,68 @@
 
 ---
 
+## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect, trust proxy, security headers, hardening
+
+**In short:** External app login (non-custodial HMAC attestation) used **one** secret shared by every app, and the attestation did not say which app it was for. Anyone who obtained the secret from one app could log in to all apps as any address. v1.2.5 adds **login v2**: each app gets its own secret, and the app origin (audience) is part of the HMAC.
+
+- New: `ORANGE_APP_LOGIN_SECRETS=https://app-a=secret,https://app-b=secret`. Apps listed there get v2 (`ob_attest_v=2`, `ob_aud`); all others keep getting v1 with `ORANGE_MINTLY_LOGIN_SECRET`, so nothing breaks on update.
+- New: `ORANGE_APP_LOGIN_LEGACY=0` disables v1 once every app is migrated.
+- At startup the server logs which trusted apps still use the shared secret.
+- Reference verifiers for app backends (Node and Python, no dependencies): [contrib/app-login-verify/](contrib/app-login-verify/).
+- ILF bridge (`contrib/ilf-mintly-bridge/ilf.js`) uses the same logic – deploy it together with the server.
+- **Admin bootstrap:** the first registered user no longer becomes admin automatically. Admins come only from `npm run admin -- grant <username|user-id>` on the server (`list`, `revoke`) or from `ORANGE_ADMIN_USERS`, preferably with user IDs. Admin status is evaluated at runtime, so removing an entry from the env revokes it. The server warns at startup about usernames in `ORANGE_ADMIN_USERS` that are not registered yet, because whoever registers such a name first would become admin. Existing flags are kept – check them with `npm run admin -- list`. (The flag currently unlocks no server function; the fix closes a latent gap before new admin features inherit it.)
+- **No more open redirect:** `?pay=…&return=…` and `?verify=…&return=…` used to accept any target – the wallet domain could be abused for phishing redirects, even without a click for requests that were already closed. The server now checks `return` (`GET /api/pay/request/:id?return=…` returns `returnUrl` or `returnRejected`), and the app only redirects to that checked URL. Allowed: the wallet's own origins, `ORANGE_TRUSTED_APPS`, and the allowed origins of the request's project. **Games using redirect mode** without a project or with an empty origin list must set their origin there; otherwise the user stays in the wallet (popup mode is unaffected). Service worker cache v18.
+- **Rate limit behind a reverse proxy:** Express now uses `trust proxy` with a safe default – `X-Forwarded-For` is only honoured when the direct peer is local (loopback, private network, Docker), so nginx/Caddy on the same host work without configuration and a client that reaches Node directly cannot fake its IP. Previously all users behind the proxy shared one rate limit, and a single bot could block login and registration for everyone. Override with `ORANGE_TRUST_PROXY` (`0`, hop count, or IP/CIDR list); IPv6 clients are limited per /64; the server warns once if a proxy header arrives but is not trusted. New `ORANGE_BIND_HOST` (e.g. `127.0.0.1`) keeps Node reachable only through the proxy.
+- **Security headers:** CSP with `script-src 'self'` (no inline JS; the demo script moved to `/demo/game.js`), `frame-ancestors 'none'` and `X-Frame-Options: DENY` against clickjacking, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS over HTTPS (`ORANGE_HSTS`, default 180 days, `0` = off) and `Cache-Control: no-store` for `/api`. No COOP (popup mode needs `window.opener`) and no CORP (games embed the SDK). Error messages and server values written via `innerHTML` are now escaped as well.
+- **Enabling self-custody requires the passkey:** `/api/wallet/custody/enable` (deletes the server key) needs a one-time ticket from the passkey-confirmed seed export, bound to user and passkey, valid 5 minutes. A stolen session alone can no longer brick a wallet. The app also checks that the encrypted seed can be decrypted again before the irreversible step.
+- **Dependencies:** `npm audit` 0 (was: `proxy-addr` critical – IP spoofing that would have affected `trust proxy`, `body-parser` and `qs` DoS); `qs` pinned via `overrides`. App API calls time out after 10 s.
+- **More hardening:** TOTP codes are accepted exactly once (replay protection; the setup secret is stored encrypted too). `/login/options` no longer reveals whether a username exists. Rejecting pay/verify requests requires a session. The master key is never auto-generated in production (`NODE_ENV=production` / `ORANGE_REQUIRE_MASTER_KEY=1`) or over existing encrypted data, and a stored key fingerprint stops the server on a wrong key. New `npm run rotate-master-key`. Deploy workflow: pinned SSH host key (`DEPLOY_KNOWN_HOSTS`, required), DB backup and automatic rollback. Opt-in `ORANGE_APP_LOGIN_FRAGMENT` delivers login parameters in the URL fragment instead of the query. Still open, with step-by-step guidance in [docs/SECURITY.md](docs/SECURITY.md): switching apps to fragment mode, porting client fixes into the ILF fork, a shared passkey helper.
+- Tests: 166 unit tests (+12 in `tests/app-login-v2.test.js`, including a cross-check against the Python verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`, +7 in `tests/trust-proxy.test.js`, +4 in `tests/security-headers.test.js`, +6 in `tests/custody-enable.test.js`, +7 in `tests/hardening.test.js`, +6 in `tests/key-rotation.test.js`, +3 fragment-mode tests); E2E 39/39 in both modes.
+
+**Migration, app by app (order matters):** 1. the app verifies v2 with its new secret and temporarily still accepts v1; 2. add `origin=secret` to the wallet; 3. test, then drop v1 in the app; 4. when all apps are done, set `ORANGE_APP_LOGIN_LEGACY=0` and remove the shared secret. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (section 4a).
+
+### Upgrade notes for v1.2.5
+
+1. **ILF fork (wallet.mintlylab.com):** server fixes only apply once the files are taken over; client fixes (open redirect, custody ticket, CSP-compatible HTML) must also go into the fork's `app.js` – otherwise enabling self-custody fails there and the open redirect stays open. Checklist: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
+2. **Master key:** with `NODE_ENV=production` the server no longer starts without `ORANGE_MASTER_KEY` *and* without `data/master.key`. With `data/master.key` it starts but warns – move the key into a secret (SECURITY.md 4.3). The first start stores a key fingerprint; a wrong key later stops the start.
+3. **Deploy workflow:** requires the new secret `DEPLOY_KNOWN_HOSTS` (SECURITY.md 4.2); recommended `DEPLOY_DB_PATH` for backups.
+4. **Games in redirect mode** must have their origin in the project's allowed origins or `ORANGE_TRUSTED_APPS`.
+5. **Reverse proxy:** must append `X-Forwarded-For`; must not override the app's security headers.
+6. Check admins after the deploy: `npm run admin -- list`.
+7. Per-app login secrets and fragment mode are opt-in – migrate app by app (EXTERNAL_APP_LOGIN.md 4a/4b).
+
+## v1.2.4 (December 2026) — Security fixes
+
+**In short:** A security review found four critical vulnerabilities. All are fixed and covered by regression tests (`tests/security-fixes.test.js`, 22 tests). On top of that: an app fix for enabling self-custody, clearer error messages, and an E2E suite that now fully covers non-custodial mode too. **Read the upgrade notes below before updating** – there is a breaking change and a required variable. Security model, details and the review findings that are still open: **[docs/SECURITY.md](docs/SECURITY.md)** (German, with English summary).
+
+### Security
+
+- **Wallet setup requires proof of possession:** `POST /api/wallet/setup` derives the address from the public key server-side and requires a signature (`proofSignatureB64`) over instance, user and address. Previously any address could be registered and then attested to external apps (Mintly login).
+- **Pay requests bound to the built tx:** `/api/wallet/tx/submit` only updates a pay request when the tx bytes are exactly those `/tx/build` produced for it, checked before anything is executed on-chain. Final states (`confirmed`, `rejected`, …) are never overwritten, and NFT transfers can no longer fulfil a pay request. Previously any tx with a `payRequestId` marked the request `confirmed`.
+- **Facilitator proofs bound to the payer (breaking):** one-time nonce in the 402 response + signature of the tx sender over nonce and digest + tx newer than the nonce. Nonce and digest are consumed together, exactly once. This rules out front-running, reusing old payments and "burning" other people's proofs via `/settle`. New: `POST /api/facilitator/nonce`, headers `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` on `POST /api/agent/station/pay` (the server then signs only the digest of the payment it just made). The MCP tool `pay_for_resource` uses the new flow automatically. See [docs/FACILITATOR.md](docs/FACILITATOR.md).
+- **No more fallback to `ORANGE_MASTER_KEY`** for the Mintly login HMAC. `ORANGE_MINTLY_LOGIN_SECRET` is required (≥ 32 chars, ≠ master key). If it is missing, the server warns at startup and external app login is disabled.
+
+### App & API
+
+- **Enabling self-custody:** the PRF secret is now taken from exactly the passkey that was just used to confirm. Previously it came from a cached list – with several passkeys this caused an account picker or an abort, and in the worst case the seed was wrapped for a passkey that had already been deleted.
+- **Clear "insufficient balance" message:** instead of the raw SDK text "No valid gas coins found …", the server answers `400` with `code: "insufficient-balance"`, and the app shows "Not enough balance for the amount plus gas (network fee)." (EN/DE; other languages fall back to English for now).
+- API errors now pass their `code` on to the client as `err.code`; `GET /api/config` also returns `rpId`.
+- Service worker cache bumped to v17 – installed PWAs pick up the new files on next launch.
+
+### Tests
+
+- 108 unit tests (previously 84), including the 22 security regression tests and a parity test proving the in-browser personal-message signature is byte-identical to the IOTA SDK.
+- E2E: the virtual authenticators now support PRF. As a result **non-custodial mode** runs end to end (`npm run test:e2e:nc`, 35 checks), and the custodial → self-custody migration is actually tested in the custodial run for the first time instead of being skipped (`npm run test:e2e`, 34 checks).
+- E2E on Windows/macOS: Chrome or Edge is found automatically (otherwise set `CHROMIUM_PATH`); the mode can be picked with `--non-custodial`, which also works in PowerShell.
+
+### Upgrade notes for operators
+
+1. **Set `ORANGE_MINTLY_LOGIN_SECRET`** if Mintly login is used – the same value on **both** sides (Orange-Bar and the app backend), e.g. `openssl rand -hex 32`. Otherwise login stops working after the update.
+2. **Rotate the master key if the secret was missing until now:** the app then verified the HMAC with `ORANGE_MASTER_KEY`, i.e. the other side knows your master key. There is no rotation script yet – all encrypted wallet, station and TOTP keys must be re-encrypted.
+3. **Update facilitator clients:** clients that only send `X-Payment-Digest` now get `402`. Your own merchants get the nonce via `paywall()` or `POST /api/facilitator/nonce`.
+4. **Check existing wallets:** wallets whose `address` does not match the stored `public_key` may have been created through the old vulnerability.
+5. **Games/integrations:** in addition to the `confirmed` status, verify the returned `ob_digest` on-chain (recipient and amount) as a second safeguard.
+
 ## v1.2.0 (July 2026) — Facilitator (a payee for agents)
 
 **In short:** Agent stations (v1.1.0) make agents able to pay — but without anyone accepting IOTA, there's nothing to pay for. v1.2.0 closes that gap with a minimal, **non-custodial** x402-style facilitator: the agent pays a merchant address **directly** via `station_pay`, and Orange-Bar only verifies the resulting payment proof (tx digest) to unlock the resource. Architecture, flow & MiCA framing: **[docs/FACILITATOR.md](docs/FACILITATOR.md)**.
@@ -351,6 +413,14 @@ server. The complete logic lives in [`public/prf.js`](public/prf.js) and
 | PRF-encrypted seed (`wrapped`) | Server SQLite, table `self_custody_keys` (one row per passkey: `user_id`, `credential_id`, `wrapped`) — schema in [`server/db.js`](server/db.js), migration v6 | Nobody without the matching passkey's PRF output — the server **cannot** decrypt it |
 | Plaintext seed | **Nowhere persistently** — it only exists transiently in browser RAM during setup/signing and is zeroed afterwards (`seed.fill(0)`) | – |
 
+**Proof of possession at setup (since v1.2.4):** with the freshly derived seed the
+device also signs the message
+`Orange-Bar wallet setup\nrp:<rpId>\nuser:<userId>\naddress:<address>` (IOTA personal
+message, `signPersonalMessage()` in `public/iota-sign.js`). The server derives the
+address from the public key itself and registers it only with a valid signature
+(`initSelfCustodyWallet()` in `server/wallet.js`, verified in `server/proof.js`), so
+nobody can claim someone else's address as their own.
+
 The encrypted blob is sent to the server via `POST /api/wallet/setup` (new
 accounts) or `…/custody/enable` / `…/custody/enroll` (migration / additional
 device) — see `server/routes/wallet.js`. When switching to self-custody,
@@ -395,7 +465,14 @@ The SDK creates a payment request via `POST /api/pay/request` and returns the re
 In redirect mode, call `await ob.checkReturn()` when the game page loads — it reads the
 result from the URL, fetches the final status, and cleans up the URL. Payment requests
 can also be **declined** in Orange-Bar; in redirect mode the user then returns with
-`ob_status=rejected`. A clickable demo (popup **and** redirect) lives at
+`ob_status=rejected`.
+
+**Return target must be allowlisted (since v1.2.5):** the wallet only redirects back to
+origins in the project's allowed origins (`projectId` + allowed origins set in the
+barkeeper area), in `ORANGE_TRUSTED_APPS`, or to the wallet itself. Any other `return`
+is ignored and the user stays in the wallet; popup mode (`postMessage`) is unaffected.
+
+A clickable demo (popup **and** redirect) lives at
 [`/demo/game.html`](public/demo/game.html).
 
 ```js
@@ -403,6 +480,16 @@ can also be **declined** in Orange-Bar; in redirect mode the user then returns w
 await ob.requestPayment({ to, amountIota: '1.5', memo: 'Sword', mode: 'redirect' });
 // … after returning, when the game page loads:
 const res = await ob.checkReturn(); // { id, status, digest? } or null
+```
+
+### Link wallet to your app (SDK)
+
+```js
+ob.openWalletLogin({
+  api: 'https://game.example/api',
+  returnUrl: 'https://game.example/auth/done',
+});
+const auth = ob.checkLoginReturn(); // on callback page
 ```
 
 ## External app login (Mintly Lab & co.)
@@ -532,7 +619,8 @@ All options are environment variables, see [`.env.example`](.env.example):
 | `GET /api/projects/:id/grants` · `/:id/public` | Draw log · public project info |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-game payment requests (CORS-open, optionally project-bound) |
 | `GET /api/facilitator/supported` | Supported networks/assets (x402-style) |
-| `POST /api/facilitator/verify` · `/settle` | Check vs. one-time consume a payment proof (see docs/FACILITATOR.md) |
+| `POST /api/facilitator/nonce` | Issue a one-time payment nonce for a 402 response (v1.2.4) |
+| `POST /api/facilitator/verify` · `/settle` | Check vs. one-time consume a payment proof – requires nonce + payer signature since v1.2.4 (see docs/FACILITATOR.md) |
 
 ## Devices, recovery & notifications
 
@@ -551,7 +639,8 @@ All options are environment variables, see [`.env.example`](.env.example):
 npm run dev       # server with auto-reload
 npm test          # unit tests (node:test): crypto, wallet, TOTP, gas, projects, push,
                   #   plus iota-sign (signature parity with the SDK) and PRF wrapping
-npm run test:e2e  # mobile E2E (iPhone + Android emulation, virtual passkey)
+npm run test:e2e     # mobile E2E in custodial mode (iPhone + Android emulation, virtual passkey with PRF)
+npm run test:e2e:nc  # the same in non-custodial mode (the production default)
 npm run icons     # regenerate app icons
 ```
 
@@ -563,13 +652,20 @@ languages).
 
 `npm run test:e2e` starts the server and drives a real Chromium browser with a
 **virtual WebAuthn authenticator** (user verification on = Face ID / fingerprint)
-through an emulated **iPhone** and **Android** run (**33 checks**). Covered, among
+through an emulated **iPhone** and **Android** run (**34 checks**; **35 checks** in
+non-custodial mode via `npm run test:e2e:nc`). The virtual authenticator supports PRF, so
+PRF wallet creation and the switch to self-custody are covered too. Covered, among
 others: onboarding & layout with no horizontal scroll, PWA manifest/icons/iOS meta tags,
 passkey registration & login, **Barkeeper project creation**, **per-user gas limit** and
 **origin allowlist**, network switching incl. mainnet warning, receive QR, send flow
 with passkey, 2FA setup + login (incl. rejecting wrong codes), multiple devices/passkeys,
 in-game payment (popup **and** redirect), **language switching incl. RTL**, rate limiting
 and auth guards. With `SCREENSHOT_DIR=./shots`, a screenshot is saved at each step.
+
+Chrome or Edge is located automatically on Linux, Windows and macOS; otherwise set the path
+via `CHROMIUM_PATH` (PowerShell: `$env:CHROMIUM_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"`).
+If the IOTA network is reachable, the send check ends with "Not enough balance" because the
+test wallet is empty – that is the expected outcome.
 
 > The emulation uses Chromium with an iPhone/Android viewport & user agent. For a real
 > **WebKit/Safari** run, install it with `npx playwright install webkit` (Mac/Linux) and

@@ -1,6 +1,7 @@
 // Barkeeper-API: Projekte verwalten (eigene Gas Station, Pro-Nutzer-Limit)
 // und Endnutzer-Gas-Bezug. Alles session-gebunden.
 import { Router } from 'express';
+import { clientIp } from '../client-ip.js';
 import { requireAuth } from '../session.js';
 import { rateLimit } from '../ratelimit.js';
 import {
@@ -11,6 +12,7 @@ import {
   publicProject, claimGas,
 } from '../projects.js';
 import { getBalance } from '../wallet.js';
+import { canCreateBarkeeper } from '../barkeeper-access.js';
 
 export const projectsRouter = Router();
 
@@ -26,7 +28,7 @@ projectsRouter.get('/:id/public', (req, res) => {
 // die Projekt-Allowlist geprüft; hier genügt daher die Session des Nutzers.
 // Rate-Limit + Pro-Nutzer-Limit (race-sicher) verhindern Missbrauch.
 projectsRouter.post('/claim-gas',
-  rateLimit({ windowMs: 60_000, max: 20, key: (req) => `claim:${req.ip}` }),
+  rateLimit({ windowMs: 60_000, max: 20, key: (req) => `claim:${clientIp(req)}` }),
   requireAuth,
   async (req, res) => {
     const pr = getPayRequest.get(String(req.body?.payRequestId || ''));
@@ -68,6 +70,9 @@ projectsRouter.get('/:id/balance', async (req, res) => {
 
 // Projekt anlegen → Barkeeper werden. Secret wird nur EINMAL zurückgegeben.
 projectsRouter.post('/', (req, res) => {
+  if (!canCreateBarkeeper(req.user)) {
+    return res.status(403).json({ error: 'Barkeeper-Projekte dürfen auf dieser Instanz nicht angelegt werden.' });
+  }
   const name = String(req.body?.name || '').trim();
   if (name.length < 2) return res.status(400).json({ error: 'Bitte einen Projektnamen (min. 2 Zeichen) angeben.' });
   const { id, secret, project } = createProject(req.user.id, {

@@ -20,10 +20,23 @@ import { legalRouter } from './routes/legal.js';
 import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
 import { cleanupExpired } from './db.js';
+import { adminStatus } from './admin.js';
+import { checkMasterKey } from './key-check.js';
+import { securityHeaders } from './security-headers.js';
+import { trustProxyFromEnv, describeTrustProxy, proxyMisconfigWarning } from './client-ip.js';
+import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+// Falscher Master-Key → sofort abbrechen statt später überall Entschlüsselungsfehler.
+const keyCheck = checkMasterKey();
+
 const app = express();
 app.disable('x-powered-by');
+// Echte Client-IP hinter nginx/Caddy/Docker – sonst teilen sich alle Nutzer ein Rate-Limit.
+const trustProxy = trustProxyFromEnv();
+app.set('trust proxy', trustProxy);
+app.use(proxyMisconfigWarning());
+app.use(securityHeaders());
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
@@ -98,7 +111,9 @@ app.get('/api/config', (_req, res) => {
     custodialMode: config.custodialMode,
     version: config.version,
     rpName: config.rpName,
+    rpId: config.rpId,
     networks: config.iotaNetworks,
+    barkeeperMode: config.barkeeperMode,
   });
 });
 
@@ -111,10 +126,46 @@ if (process.env.ORANGE_DISABLE_WATCHER !== '1') {
   startBalanceWatcher(Number(process.env.ORANGE_WATCH_INTERVAL_MS || 30_000));
 }
 
-app.listen(config.port, () => {
+/** Start-Log: welche vertrauten Apps nutzen schon ein eigenes Login-Secret (v2)? */
+function logAppLoginStatus(trustedOrigins) {
+  let status;
+  try {
+    status = appLoginStatus(trustedOrigins);
+  } catch (err) {
+    console.warn(`[orange-bar] ⚠️  ORANGE_APP_LOGIN_SECRETS ungültig – App-Login per eigenem Secret deaktiviert: ${err.message}`);
+    return;
+  }
+  if (status.perApp.length) {
+    console.log(`[orange-bar] App-Login v2 (eigenes Secret): ${status.perApp.join(', ')}`);
+  }
+  if (!status.legacy.length) return;
+  if (!status.legacyAllowed) {
+    console.warn(`[orange-bar] ⚠️  Kein eigenes Login-Secret, Legacy aus (ORANGE_APP_LOGIN_LEGACY=0) – Login gesperrt für: ${status.legacy.join(', ')}`);
+    return;
+  }
+  try {
+    mintlyLoginSecretFromEnv();
+    console.warn(`[orange-bar] ⚠️  App-Login noch mit gemeinsamem Secret (v1, ohne Audience): ${status.legacy.join(', ')} – siehe docs/EXTERNAL_APP_LOGIN.md`);
+  } catch (err) {
+    console.warn(`[orange-bar] ⚠️  Externer App-Login (HMAC) deaktiviert für ${status.legacy.join(', ')}: ${err.message}`);
+  }
+}
+
+function logAdminStatus() {
+  const { admins, unclaimedNames, unknownIds } = adminStatus();
+  console.log(`[orange-bar] Admins: ${admins.length ? admins.map((a) => a.username).join(', ') : 'keine (npm run admin -- grant <nutzer>)'}`);
+  for (const n of unclaimedNames) {
+    console.warn(`[orange-bar] ⚠️  ORANGE_ADMIN_USERS: "${n}" ist noch nicht registriert – wer den Namen zuerst wählt, wird Admin. Selbst registrieren oder User-ID eintragen.`);
+  }
+  for (const id of unknownIds) console.warn(`[orange-bar] ⚠️  ORANGE_ADMIN_USERS: User-ID ${id} existiert nicht.`);
+}
+
+// ORANGE_BIND_HOST=127.0.0.1: nur über den lokalen Reverse-Proxy erreichbar.
+const listenArgs = process.env.ORANGE_BIND_HOST ? [config.port, process.env.ORANGE_BIND_HOST] : [config.port];
+app.listen(...listenArgs, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
-  console.log(`[orange-bar] Server hört auf Port ${config.port}`);
+  console.log(`[orange-bar] Server hört auf ${process.env.ORANGE_BIND_HOST || '*'}:${config.port}`);
   console.log(`[orange-bar] Version ${config.version} | Wallet-Modus: ${config.walletMode}`);
   if (!legal.configured && !local) {
     console.warn('[orange-bar] ⚠️  Rechtstexte nicht konfiguriert (ORANGE_LEGAL_NAME, E-Mail, Adresse).');
@@ -131,6 +182,13 @@ app.listen(config.port, () => {
   } else {
     console.log('[orange-bar] Non-Custodial-Modus (Standard): Server signiert keine Nutzer-Transaktionen.');
   }
+  if (!config.custodialMode && config.trustedAppOrigins.length) {
+    // Upstream-Apps (ORANGE_TRUSTED_APPS) + ILF-Engines (ORANGE_ILF_ENGINE_ORIGINS)
+    logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
+  }
+  logAdminStatus();
+  if (keyCheck.status === 'recorded-existing') console.log('[orange-bar] Master-Key-Fingerabdruck gespeichert (Bestandsdaten) – ab jetzt wird ein falscher Key beim Start erkannt.');
+  console.log(`[orange-bar] Trust proxy: ${describeTrustProxy(trustProxy)}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);
   console.log(`[orange-bar] IOTA-Standardnetzwerk: ${config.iotaNetwork}`);
   if (local) {

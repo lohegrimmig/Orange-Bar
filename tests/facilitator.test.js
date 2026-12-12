@@ -84,8 +84,10 @@ describe('facilitator: verifyPayment Eingabeprüfung (ohne Netzwerk)', () => {
 describe('facilitator: settlePayment Replay-Schutz', () => {
   test('bereits verbrauchter Digest wird ohne Netzwerkzugriff abgelehnt', async () => {
     const digest = 'dGVzdC1kaWdlc3Qtc2V0dGxl';
-    insertFacilitatorReceipt.run(digest, 'testnet', PAY_TO, '10000000', '/demo', now());
-    const r = await settlePayment({ network: 'testnet', digest, payTo: PAY_TO, amountNanos: '10000000' });
+    insertFacilitatorReceipt.run(digest, 'testnet', PAY_TO, '10000000', '/demo', now(), null, null);
+    const r = await settlePayment({
+      network: 'testnet', digest, payTo: PAY_TO, amountNanos: '10000000', nonce: 'n'.repeat(20), signature: 'AA==',
+    });
     assert.equal(r.ok, false);
     assert.equal(r.code, 'replay');
   });

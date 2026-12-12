@@ -1,7 +1,7 @@
 # Orange-Bar auf `wallet.mintlylab.com` deployen
 
 Dieses Dokument gilt für den **Mintly-Lab-Wallet-Host** und jeden anderen Produktiv-Server.
-Im GitHub-Repo **gibt es keine automatische CI/CD** – ein Push nach `main` aktualisiert **nicht** von selbst die Live-Seite.
+Ein Push nach `main` deployt automatisch über `.github/workflows/deploy.yml` (Tests → SSH → `git reset --hard origin/main` → Neustart → Health-Check). Voraussetzung: die Repo-Secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PATH` sind gesetzt (Details im Workflow-Kopf). Der SSH-Benutzer braucht passwortloses `sudo systemctl restart orange-bar`. Ohne Secrets schlägt der Deploy-Job sichtbar fehl.
 
 ## 1. Ist Live schon aktuell?
 
@@ -26,6 +26,7 @@ Oder manuell:
 ## 2. Typischer Deploy (manuell auf dem Server)
 
 Voraussetzung: Node.js (LTS), HTTPS vor dem Node-Prozess (nginx/Caddy/…), SQLite-Daten bleiben erhalten.
+Der Proxy muss die Client-IP in `X-Forwarded-For` anhängen (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`); ab v1.2.5 wertet die Wallet das für lokale Proxys automatisch aus (`ORANGE_TRUST_PROXY`, `ORANGE_BIND_HOST=127.0.0.1` empfohlen).
 
 ```bash
 cd /pfad/zu/Orange-Bar   # Installationsverzeichnis auf dem Server
@@ -34,6 +35,7 @@ git checkout main
 git pull origin main
 
 npm ci
+bash scripts/assert-repo-complete.sh   # bricht ab, wenn server/* veraltet fehlt
 npm test   # optional, empfohlen
 
 # Prozess neu starten (eines davon, je nach Setup):
@@ -49,10 +51,28 @@ ORANGE_RP_ID=wallet.mintlylab.com
 ORANGE_ORIGINS=https://wallet.mintlylab.com,https://mintlylab.com
 ORANGE_MASTER_KEY=<32-Byte-Hex, geheim halten>
 ORANGE_TRUSTED_APPS=https://mintlylab.com,...
-ORANGE_MINTLY_LOGIN_SECRET=<falls Mintly HMAC-Login>
+ORANGE_MINTLY_LOGIN_SECRET=<Pflicht für Mintly-Login: ≥ 32 Zeichen, z. B. openssl rand -hex 32, ≠ ORANGE_MASTER_KEY>
 ```
 
+> **Ab v1.2.4:** Ohne `ORANGE_MINTLY_LOGIN_SECRET` gibt es keinen Fallback mehr auf den
+> Master-Key – der Mintly-Login schlägt dann fehl. Das Secret **vor** dem Deploy auf dem
+> Wallet-Server **und** im Mintly-Backend setzen (gleicher Wert). Lief der Login bisher
+> ohne eigenes Secret, kennt Mintly den Master-Key: dann zusätzlich den Master-Key
+> rotieren (alle verschlüsselten Schlüssel neu verschlüsseln – noch ohne Skript).
+
 Nach dem Neustart: `curl -sS https://wallet.mintlylab.com/api/health` – sollte `ok: true` und **`version`** aus `package.json` liefern.
+
+Im Server-Log darf **keine** Zeile `Externer App-Login (HMAC) deaktiviert` stehen – sonst
+fehlt das Secret oder es ist zu kurz bzw. gleich dem Master-Key.
+
+### Checkliste Update auf v1.2.4
+
+- [ ] `ORANGE_MINTLY_LOGIN_SECRET` auf Wallet-Server und Mintly-Backend gesetzt (gleicher Wert)
+- [ ] Empfohlen ab v1.2.5: eigenes Secret für Mintly in `ORANGE_APP_LOGIN_SECRETS` (v2, Ablauf in `docs/EXTERNAL_APP_LOGIN.md`, 4a)
+- [ ] Bei bisher fehlendem Secret: Master-Key-Rotation eingeplant
+- [ ] Mintly-Backend und ILF-Bridge: Logins weiter mit HMAC über `<adresse lower case>:<nonce>:<exp>` – Format unverändert
+- [ ] Facilitator-Nutzer informiert: Beweise brauchen jetzt Nonce + Signatur (siehe `docs/FACILITATOR.md`)
+- [ ] `sw.js` live = **v17** (oder höher)
 
 ## 3. Nach dem Deploy: Clients (Handy / Mintly-In-App-Browser)
 
@@ -94,9 +114,21 @@ Wird eine **Mintly-URL** fälschlich als ILF-Verknüpfung gespeichert, erscheint
 
 **Für Nutzer:** Nur **Wallet öffnen** über Mintly → normal. **Ins ILF-Spiel** → Verknüpfung **aus dem Spiel** starten (mit ILF-`app_login`-Link), nicht über die Mintly-Wallet-URL allein.
 
+### Mintly-Apps mit `api=https://…/api` (z. B. IOTA Event Bridge)
+
+Wenn die App **keinen** ILF-Pfad nutzt, muss `server/routes/ilf.js` auf dem Wallet-Host `api` mit Pfad `/api` als **Mintly-Backend** behandeln:
+
+1. `POST {api}/auth/wallet/challenge` → `nonce`
+2. HMAC mit `ORANGE_MINTLY_LOGIN_SECRET` (Payload: Adresse **lower case**, wie `server/routes/external.js`)
+3. Redirect zur `return`-URL mit `ob_login=1`, `ob_address`, `ob_nonce`, `ob_attest`, `ob_exp`
+
+Implementierung: **`server/lib/mintlyShopLink.js`** + Einbau in ILF laut **`contrib/ilf-mintly-bridge/`**. Integrator-Checkliste: **`docs/EXTERNAL_APP_LOGIN.md`**.
+
+**Ops:** `public/app.js` von GitHub `main` nicht auf einen ILF-Wallet-Build kopieren (und umgekehrt), ohne den jeweils passenden Server-Pfad mitzu-deployen.
+
 ## 7. Kurz-Checkliste NFT-Layout
 
-- [ ] Live `sw.js` = **v10** (oder höher)
+- [ ] Live `sw.js` = **v17** (oder höher; v10 war der Stand des NFT-Layouts)
 - [ ] `style.css` enthält `.creature-row` / `.creature-chip`
 - [ ] NFT-Tab zeigt **„Kreaturen“** / **„Weitere NFTs“** (keine rohen Keys `home.creatures`)
 - [ ] Kacheln ca. **5–7 pro Zeile** auf iPhone, nicht halbe Bildschirmbreite pro NFT

@@ -109,6 +109,10 @@ bezahlen. `server/facilitator.js` + `server/paywall.js` + `/api/facilitator/*`
 implementieren einen minimalen, **nicht-custodialen** x402-artigen Facilitator:
 Agent zahlt per `station_pay` direkt an die Merchant-Adresse, der Facilitator prüft
 den Tx-Digest gegen die geforderten Bedingungen und verbraucht ihn genau einmal.
+Seit v1.2.4 ist der Beweis an den Zahler gebunden: Einmal-Nonce aus der 402-Antwort
+plus Signatur des Tx-Absenders über Nonce und Digest. Für Stations-Zahlungen erzeugt
+`POST /api/agent/station/pay` mit `x402Nonce` diese Signatur (`paymentSignature`) mit
+dem Stations-Schlüssel – ausschließlich für den Digest der gerade ausgeführten Zahlung.
 Details, Ablaufdiagramm und die MiCA-Einordnung („Verify-only ≠ Transfer-Service"):
 **[docs/FACILITATOR.md](docs/FACILITATOR.md)**.
 
@@ -206,6 +210,8 @@ Cursor-Beispiel (`mcp.json`):
 | Rate-Limit auf Token-Mint & Agent-Pay | Missbrauch dämpfen |
 | Race-sichere Tageslimit-Reservierung (Station-Pay) | Prüfung + Buchung laufen in einer synchronen Transaktion vor der On-Chain-Sendung; zwei parallele Requests können das Limit nicht gemeinsam überschreiten. Fehlgeschlagene Sendung bucht die Reservierung zurück. |
 | Idempotency-Key auf `station/pay` | Ein Agent-Retry nach Timeout/Fehler zahlt nicht doppelt aus dem Float — gleicher Key liefert das Ergebnis des ersten Versuchs. |
+| x402-Beweis nur für eigenen Digest (v1.2.4) | `station/pay` signiert mit `x402Nonce` nur den Digest, den diese Zahlung erzeugt hat, mit fester Nachricht `Orange-Bar x402 payment\nnonce:…\ndigest:…`. Der Stations-Schlüssel signiert also weder beliebige Nachrichten noch fremde Zahlungen. |
+| Facilitator bindet Beweis an Zahler (v1.2.4) | Nonce + Absender-Signatur + Tx jünger als Nonce: Wer nur den Digest on-chain sieht, kann die Ressource weder erschleichen noch den Beweis vorab verbrauchen. |
 
 ---
 
@@ -237,6 +243,8 @@ Weitere Themen für Betreiber: DSGVO (Token-Metadaten, Logs), Impressum/AGB („
 | `docs/FACILITATOR.md` | Phase 5: Facilitator-Architektur (Zahlungsempfänger-Seite) |
 | `server/facilitator.js` / `server/paywall.js` / `server/routes/facilitator.js` | Phase 5: Verify/Settle, Merchant-Middleware, REST |
 | `tests/facilitator.test.js` | Phase 5: Unit-Tests |
+| `server/proof.js` | Besitznachweise (Personal-Message-Signaturen) für Wallet-Setup und x402-Zahlungsbeweise (v1.2.4) |
+| `tests/security-fixes.test.js` | Regressionstests der v1.2.4-Security-Fixes, u. a. Front-Running und Replay am Facilitator |
 
 ---
 
@@ -267,10 +275,12 @@ Weitere Themen für Betreiber: DSGVO (Token-Metadaten, Logs), Impressum/AGB („
 
 ### Phase 5 (Facilitator)
 1. `/api/facilitator/verify` prüft eine Zahlung, ohne den Beweis zu verbrauchen.  
-2. `/api/facilitator/settle` verbraucht einen gültigen Beweis genau einmal; zweiter Versuch mit demselben Digest → `409 replay`.  
-3. `paywall()`-Middleware liefert ohne `X-Payment-Digest` einen `402` mit Zahlungsanforderungen.  
-4. MCP `pay_for_resource` führt den vollen Flow (402 → `station_pay` → erneuter Aufruf) eigenständig aus.  
+2. `/api/facilitator/settle` verbraucht einen gültigen Beweis genau einmal; zweiter Versuch mit demselben Digest oder derselben Nonce → `409 replay`.  
+3. `paywall()`-Middleware liefert ohne `X-Payment-Digest` einen `402` mit Zahlungsanforderungen und Einmal-Nonce.  
+4. MCP `pay_for_resource` führt den vollen Flow (402 → `station_pay` mit `x402Nonce` → erneuter Aufruf mit Digest, Nonce und Signatur) eigenständig aus.  
+5. Ohne Nonce oder mit Signatur eines anderen als des Tx-Absenders wird abgelehnt; ein fehlgeschlagener Fremdversuch verbraucht nichts (v1.2.4).  
+6. Transaktionen, die älter als die Nonce sind, werden abgelehnt (`stale`, v1.2.4).  
 
 ---
 
-*English summary: Orange-Bar Agent Layer is propose-only (Phase 1): scoped bearer tokens, read + pay-request APIs, MCP bridge. Users still confirm every spend with WebAuthn. No agent access to keys — MiCA custody risk stays aligned with non-custodial default. Phase 5 adds a minimal non-custodial x402-style facilitator (`docs/FACILITATOR.md`) so agents have someone to pay: the agent station pays the merchant directly, the facilitator only verifies/consumes the on-chain proof — never holds or moves funds itself. Phase 4 (on-chain station limits) remains a design draft.*
+*English summary: Orange-Bar Agent Layer is propose-only (Phase 1): scoped bearer tokens, read + pay-request APIs, MCP bridge. Users still confirm every spend with WebAuthn. No agent access to keys — MiCA custody risk stays aligned with non-custodial default. Phase 5 adds a minimal non-custodial x402-style facilitator (`docs/FACILITATOR.md`) so agents have someone to pay: the agent station pays the merchant directly, the facilitator only verifies/consumes the on-chain proof — never holds or moves funds itself. Since v1.2.4 a proof is bound to the payer: a one-time nonce from the 402 response plus a signature of the tx sender over nonce and digest, so observing a digest on-chain is not enough to claim or burn it. Phase 4 (on-chain station limits) remains a design draft.*

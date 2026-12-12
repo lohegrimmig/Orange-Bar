@@ -24,7 +24,9 @@ const BASE = `http://localhost:${PORT}`;
 const SHOTS = process.env.SCREENSHOT_DIR || '';
 // E2E nutzt standardmäßig Custodial, weil der virtuelle WebAuthn-Authenticator oft kein PRF hat.
 // Non-Custodial-Logik wird in tests/wallet-mode.test.js geprüft. OB_E2E_CUSTODIAL=0 erzwingt Non-Custodial-E2E.
-const E2E_CUSTODIAL = process.env.OB_E2E_CUSTODIAL !== '0';
+// Modus: Standard custodial; Non-Custodial per `--non-custodial` (plattformunabhängig,
+// auch PowerShell) oder OB_E2E_CUSTODIAL=0.
+const E2E_CUSTODIAL = process.env.OB_E2E_CUSTODIAL !== '0' && !process.argv.includes('--non-custodial');
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const DEVICES = {
@@ -50,11 +52,22 @@ const DEVICES = {
 
 function findChromium() {
   if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const localAppData = process.env.LOCALAPPDATA || '';
   const candidates = [
     '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome',
-  ];
+    // Windows (Chrome oder Edge – beide Chromium mit CDP-WebAuthn)
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    localAppData && join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    // macOS
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ].filter(Boolean);
   for (const c of candidates) if (existsSync(c)) return c;
+  if (process.platform === 'win32') throw new Error('Chrome/Edge nicht gefunden – CHROMIUM_PATH setzen.');
   try {
     const glob = execSync('ls -d /opt/pw-browsers/chromium-*/chrome-linux/chrome 2>/dev/null | head -1')
       .toString().trim();
@@ -111,11 +124,16 @@ await new Promise((resolve, reject) => {
 console.log(`Server läuft auf ${BASE}\n`);
 
 // ---------- Browser-Hilfen ----------
+const cspViolations = [];
 const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
 
 async function newDevice(device) {
   const context = await browser.newContext({ ...device, baseURL: BASE });
   const page = await context.newPage();
+  // CSP-Verstöße über den ganzen Lauf sammeln (Abschluss-Check unten).
+  page.on('console', (msg) => {
+    if (/Content Security Policy/i.test(msg.text())) cspViolations.push(`${page.url()}: ${msg.text()}`);
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -123,6 +141,8 @@ async function newDevice(device) {
       protocol: 'ctap2', transport: 'internal',
       hasResidentKey: true, hasUserVerification: true,
       isUserVerified: true, automaticPresenceSimulation: true,
+      // PRF (hmac-secret): ohne das kann der Non-Custodial-Modus kein Wallet anlegen.
+      hasPrf: true,
     },
   });
   return { context, page, cdp };
@@ -178,6 +198,12 @@ const ios = await newDevice(DEVICES.iphone);
     const addr = await page.textContent('#receive-address');
     assert(/^0x[0-9a-f]{64}$/.test(addr), `ungültige Adresse: ${addr}`);
     await shot(page, 'iphone-02-wallet-home');
+  });
+
+  await check('Erster registrierter Nutzer wird NICHT automatisch Admin', async () => {
+    const me = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+    assert(me.user && me.user.username === 'admin-ios', `unerwartete /me-Antwort: ${JSON.stringify(me)}`);
+    assert(me.user.isAdmin === false, 'erster Nutzer ist Admin geworden');
   });
 
   await check('Barkeeper: Projekt mit eigener Gas Station anlegen', async () => {
@@ -277,18 +303,20 @@ const ios = await newDevice(DEVICES.iphone);
     await page.fill('#send-amount', '0.001');
     await page.click('#btn-send');
     await page.waitForFunction(
-      ([confirming, sending]) => {
+      ([confirming, sending, building, checking, submitting]) => {
         const txt = document.querySelector('#send-msg')?.textContent || '';
-        return txt && !txt.includes(confirming) && !txt.includes(sending);
+        return txt && ![confirming, sending, building, checking, submitting].some((x) => txt.includes(x));
       },
-      [t('send.confirming'), t('send.sending')],
+      [t('send.confirming'), t('send.sending'), t('sc.building'), t('pay.check'), t('sc.submitting')],
       { timeout: 30000 }
     );
     const msg = await page.textContent('#send-msg');
-    // Ohne Internet endet der Flow mit Netzwerkfehler NACH erfolgreicher
-    // Passkey-Prüfung; mit Internet mit dem Erfolgstext.
+    // Ohne Internet endet der Flow mit Netzwerkfehler; mit Internet und leerem
+    // Test-Wallet mit "zu wenig Guthaben" (Non-Custodial: schon beim Bauen der Tx),
+    // mit Guthaben mit dem Erfolgstext.
     assert(
-      msg.includes(t('send.sentDigest')) || /fehlgeschlagen|failed|Guthaben|balance/i.test(msg),
+      msg.includes(t('send.sentDigest')) || msg.includes(t('send.insufficient'))
+        || /fehlgeschlagen|failed|Guthaben|balance/i.test(msg),
       `Unerwartet: ${msg}`
     );
   });
@@ -301,7 +329,9 @@ const ios = await newDevice(DEVICES.iphone);
     const secret = (await page.textContent('#totp-secret')).trim();
     assert(/^[A-Z2-7]{16,}$/.test(secret), 'Secret unlesbar');
     await shot(page, 'iphone-06-2fa-setup');
-    await page.fill('#totp-code', totpCode(secret));
+    ios.totpSetupStep = Math.floor(Date.now() / 30000);
+    ios.totpSetupCode = totpCode(secret, ios.totpSetupStep);
+    await page.fill('#totp-code', ios.totpSetupCode);
     await page.click('#btn-totp-enable');
     await page.waitForFunction(
       (needle) => (document.querySelector('#totp-msg')?.textContent || '').includes(needle),
@@ -311,7 +341,7 @@ const ios = await newDevice(DEVICES.iphone);
     ios.totpSecret = secret;
   });
 
-  await check('Login verlangt 2FA-Code; falscher Code wird abgelehnt', async () => {
+  await check('Login verlangt 2FA-Code; falscher und wiederverwendeter Code werden abgelehnt', async () => {
     await page.click('#btn-logout');
     await page.waitForSelector('#view-auth:not(.hidden)');
     await page.fill('#username', 'admin-ios');
@@ -324,7 +354,14 @@ const ios = await newDevice(DEVICES.iphone);
     await page.waitForFunction(() =>
       document.querySelector('#totp-login-msg')?.textContent.includes('Falscher Code'));
 
-    await page.fill('#totp-login-code', totpCode(ios.totpSecret));
+    // Replay-Schutz: Der eben zur Einrichtung benutzte Code gilt kein zweites Mal.
+    await page.fill('#totp-login-code', ios.totpSetupCode);
+    await page.click('#btn-totp-login');
+    await page.waitForFunction(() =>
+      document.querySelector('#totp-login-msg')?.textContent.includes('Falscher Code'));
+
+    // Code des nächsten Zeitschritts (innerhalb der ±1-Toleranz) wird angenommen.
+    await page.fill('#totp-login-code', totpCode(ios.totpSecret, ios.totpSetupStep + 1));
     await page.click('#btn-totp-login');
     await page.waitForSelector('#view-wallet:not(.hidden)', { timeout: 15000 });
   });
@@ -354,6 +391,7 @@ const ios = await newDevice(DEVICES.iphone);
         protocol: 'ctap2', transport: 'usb',
         hasResidentKey: true, hasUserVerification: true,
         isUserVerified: true, automaticPresenceSimulation: true,
+        hasPrf: true, // verbleibt nach dem Entfernen-Test als einziger Passkey
       },
     });
     page.once('dialog', (d) => d.accept('iPad')); // Name-Prompt
@@ -448,6 +486,36 @@ const android = await newDevice(DEVICES.android);
     await shot(page, 'android-03-redirect-return');
   });
 
+  await check('Kein Open Redirect: fremdes return-Ziel wird ignoriert', async () => {
+    const mk = () => page.evaluate(async (addr) => {
+      const r = await fetch('/api/pay/request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: addr, amountNanos: '100000000', memo: 'Phish' }),
+      });
+      return r.json();
+    }, '0x' + 'ab'.repeat(32));
+    const evil = 'https://boese.example/login';
+    // 1) Bereits abgelehnte Anfrage: früher sofortige Weiterleitung ohne Klick.
+    const done = await mk();
+    await page.evaluate((id) => fetch(`/api/pay/request/${id}/reject`, { method: 'POST' }), done.id);
+    await page.goto(`/?pay=${done.id}&return=${encodeURIComponent(evil)}`);
+    await page.waitForTimeout(1500);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    // 2) Offene Anfrage ablehnen: kein Zurück-Button, keine Weiterleitung.
+    const open = await mk();
+    await page.goto(`/?pay=${open.id}&return=${encodeURIComponent(evil)}`);
+    await page.waitForSelector('#btn-pay-reject');
+    assert(!(await page.$('#btn-pay-back-app')), 'Zurück-Button für fremdes Ziel angezeigt');
+    await page.click('#btn-pay-reject');
+    await page.waitForTimeout(2500);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    // 3) Server meldet das Ziel als abgelehnt.
+    const r = await page.evaluate(async ([id, ret]) =>
+      (await fetch(`/api/pay/request/${id}?return=${encodeURIComponent(ret)}`)).json(), [open.id, evil]);
+    assert(r.returnUrl === null && r.returnRejected === true, JSON.stringify(r));
+    await page.goto(`${BASE}/demo/game.html`); // Folge-Test erwartet die Spielseite
+  });
+
   await check('SDK checkReturn() liefert null ohne ob_pay-Parameter', async () => {
     const r = await page.evaluate(async () => {
       const ob = new OrangeBar(location.origin);
@@ -534,10 +602,12 @@ console.log('\n— Härtetests (API) —');
   });
 
   await check('Ungültige Zieladresse wird abgelehnt (400)', async () => {
-    const r = await ios.page.evaluate(async () => (await fetch('/api/wallet/tx/prepare', {
+    // Custodial: Server bereitet vor (tx/prepare); Non-Custodial: Server baut nur Bytes (tx/build).
+    const path = E2E_CUSTODIAL ? '/api/wallet/tx/prepare' : '/api/wallet/tx/build';
+    const r = await ios.page.evaluate(async (p) => (await fetch(p, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'iota', to: 'nicht-hex', amountNanos: '1' }),
-    })).status);
+    })).status, path);
     assert(r === 400, `Erwartet 400, war ${r}`);
   });
 
@@ -626,10 +696,16 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
 
   const prfWorks = await page.evaluate(async () => {
     try {
+      // Nur die Passkeys dieses Kontos anbieten: der virtuelle Authenticator hält
+      // nach den Geräte-Tests mehrere discoverable Credentials, ohne allowCredentials
+      // würde Chrome eine Kontoauswahl zeigen und get() hängt bzw. bricht ab.
+      const { credentials } = await (await fetch('/api/wallet/custody')).json();
+      const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: crypto.getRandomValues(new Uint8Array(32)),
           userVerification: 'required',
+          allowCredentials: credentials.map((c) => ({ type: 'public-key', id: b64u(c.id) })),
           extensions: { prf: { eval: { first: new TextEncoder().encode('probe') } } },
         },
       });
@@ -640,6 +716,20 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
   if (!prfWorks) {
     console.log('  ⚠ übersprungen: virtueller Authenticator ohne PRF-Unterstützung');
   } else if (E2E_CUSTODIAL) {
+    await check('Self-Custody-Aktivierung ohne Passkey-Ticket gesperrt (403)', async () => {
+      const r = await page.evaluate(async () => {
+        const { credentials } = await (await fetch('/api/wallet/custody')).json();
+        const res = await fetch('/api/wallet/custody/enable', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credentialId: credentials[0].id, wrapped: btoa('x'.repeat(60)) }),
+        });
+        return { status: res.status, code: (await res.json()).code };
+      });
+      assert(r.status === 403 && r.code === 'custody-ticket', JSON.stringify(r));
+      const c = await page.evaluate(async () => (await fetch('/api/wallet/custody')).json());
+      assert(c.selfCustody === false, 'Server-Schlüssel wurde trotzdem gelöscht');
+    });
+
     await check('Self-Custody per PRF aktivieren (Custodial → Self-Custody)', async () => {
       page.once('dialog', (d) => d.accept());
       await page.click('.nav-btn[data-goto="settings"]');
@@ -662,6 +752,43 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
     });
   }
 }
+
+// ---------- Security-Header ----------
+await check('Security-Header gesetzt (CSP, Frame-Schutz, nosniff, no-store für API)', async () => {
+  const page = (await newDevice(DEVICES.iphone)).page;
+  const res = await page.goto('/');
+  const h = res.headers();
+  assert(/script-src 'self'(;|$)/.test(h['content-security-policy'] || ''), `CSP fehlt/zu offen: ${h['content-security-policy']}`);
+  assert(/frame-ancestors 'none'/.test(h['content-security-policy']), 'frame-ancestors fehlt');
+  assert(h['x-frame-options'] === 'DENY', 'X-Frame-Options fehlt');
+  assert(h['x-content-type-options'] === 'nosniff', 'nosniff fehlt');
+  assert(!h['cross-origin-opener-policy'], 'COOP würde den Popup-Modus (window.opener) brechen');
+  const api = await page.evaluate(async () => (await fetch('/api/config')).headers.get('cache-control'));
+  assert(api === 'no-store', `API Cache-Control: ${api}`);
+  // Inline-Skript wird blockiert (Schutz bei künftigen XSS-Lücken)
+  const blocked = await page.evaluate(() => new Promise((resolve) => {
+    window.__cspProbe = false;
+    document.addEventListener('securitypolicyviolation', () => resolve(window.__cspProbe === false), { once: true });
+    const sc = document.createElement('script');
+    sc.textContent = 'window.__cspProbe = true';
+    document.body.appendChild(sc);
+    setTimeout(() => resolve(false), 2000);
+  }));
+  assert(blocked, 'Inline-Skript wurde nicht blockiert');
+  // Gegenprobe: Die Konsolen-Erkennung muss den erwarteten Verstoß gesehen haben,
+  // sonst wäre der Check „Keine CSP-Verstöße“ wertlos.
+  for (let i = 0; i < 20 && !cspViolations.length; i++) await page.waitForTimeout(100);
+  assert(cspViolations.length > 0, 'CSP-Verstöße werden in der Konsole nicht erkannt');
+  cspViolations.length = 0; // erwarteter Verstoß der Probe
+  await page.goto('/demo/game.html');
+  await page.waitForFunction(() => typeof window.OrangeBar === 'function');
+  await page.goto('/legal/impressum');
+  await page.context().close();
+});
+
+await check('Keine CSP-Verstöße im gesamten Lauf', async () => {
+  assert(cspViolations.length === 0, `CSP-Verstöße:\n${cspViolations.slice(0, 5).join('\n')}`);
+});
 
 // ---------- Abschluss ----------
 await browser.close();

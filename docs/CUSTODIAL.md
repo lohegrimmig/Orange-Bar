@@ -16,6 +16,9 @@
 - **Keine MiCA-CASP-Verwahrung** für die Nutzer-Wallet (Software/Infrastruktur).
 - Voraussetzung: Browser/Gerät mit **Passkey-PRF** (hmac-secret).
 - Die App zeigt auf dem Login-Bildschirm einen **PRF-Gerätecheck** (grüner Haken oder Alternativen-Hinweis).
+- **Besitznachweis beim Wallet-Setup (seit v1.2.4):** Der Client signiert Instanz, Nutzer und
+  Adresse mit dem frisch abgeleiteten Schlüssel; der Server leitet die Adresse selbst aus dem
+  Public Key ab und registriert sie nur mit gültiger Signatur (`server/proof.js`).
 
 ---
 
@@ -62,8 +65,22 @@ Die Übergangsfristen unter MiCA sind in der EU **abgelaufen** (Stand 2026). Unz
 | Senden / NFTs | Client signiert (PRF) | Server signiert nach Passkey |
 | Self-Custody-Toggle | Ausgeblendet (immer aktiv) | Optional aktivierbar |
 | Geräte ohne PRF | ❌ nicht unterstützt | ✅ funktioniert |
-| Signierter Extern-Login (Mintly) | ❌ nur Payout-Adresse | ✅ |
+| Extern-Login (Mintly) | HMAC-Attestation mit `ORANGE_MINTLY_LOGIN_SECRET` (Pflicht seit v1.2.4) | Ed25519-Signatur durch den Server |
 | Identity / DID (Phase 1–2) | ✅ (Public Key beim Setup) | ✅ |
+
+### Umstieg Custodial → Self-Custody
+
+Im Custodial-Modus (und für Altkonten auf einem Non-Custodial-Server) lässt sich ein Konto
+unter **Mehr → Sicherheit** auf Self-Custody umstellen:
+
+1. Passkey-Bestätigung → der Server gibt den Seed **einmalig** heraus (`/custody/export/*`).
+2. Zweite Passkey-Abfrage mit PRF → der Seed wird im Browser verschlüsselt.
+3. `/custody/enable` speichert nur den verschlüsselten Seed und **löscht** den Server-Schlüssel.
+
+Seit v1.2.4 nimmt Schritt 2 genau den Passkey, der in Schritt 1 bestätigt hat. Vorher kam die
+Auswahl aus einer zwischengespeicherten Liste – bei mehreren Passkeys gab es eine Kontoauswahl
+oder einen Abbruch, im schlimmsten Fall wurde der Seed für einen bereits gelöschten Passkey
+verschlüsselt. Der Ablauf ist jetzt im E2E-Test abgedeckt (`npm run test:e2e`).
 
 **Barkeeper-Gas-Stationen** sind in **beiden** Modi custodial – aber das sind **deine** Betriebs-Wallets, keine Nutzer-Verwahrung.
 
