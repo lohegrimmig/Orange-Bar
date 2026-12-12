@@ -1821,7 +1821,13 @@ async function confirmAppLogin() {
     }
     setMsg(msg, 'Keine Rückleitung möglich.', false);
   } catch (err) {
-    setMsg(msg, err.message);
+    // Fehler deutlich zeigen (Toast + Banner in Sicht), sonst wirkt der Button "tot".
+    const text = err?.name === 'NotAllowedError'
+      ? 'Passkey-Bestätigung abgebrochen oder nicht erlaubt.'
+      : (err?.message || 'Anmeldung fehlgeschlagen.');
+    setMsg(msg, text);
+    toast(text);
+    msg?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   }
 }
 
