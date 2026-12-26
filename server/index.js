@@ -37,7 +37,10 @@ app.disable('x-powered-by');
 const trustProxy = trustProxyFromEnv();
 app.set('trust proxy', trustProxy);
 app.use(proxyMisconfigWarning());
-app.use(securityHeaders());
+app.use(securityHeaders({
+  connectOrigins: config.trustedAppOrigins,
+  frameAncestors: config.frameAncestors,
+}));
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
@@ -116,6 +119,7 @@ app.get('/api/config', (_req, res) => {
     rpId: config.rpId,
     networks: config.iotaNetworks,
     barkeeperMode: config.barkeeperMode,
+    trustedApps: config.trustedAppOrigins,
   });
 });
 

@@ -24,11 +24,14 @@ export const ORIGINS = (process.env.ORANGE_ORIGINS || `http://localhost:${PORT}`
   .filter(Boolean);
 
 // Externe Apps (z. B. Mintly Lab), die Orange-Bar für Login / Adressfreigabe nutzen dürfen.
-export const TRUSTED_APP_ORIGINS = (process.env.ORANGE_TRUSTED_APPS
-  || `http://localhost:5173,http://localhost:4173,https://mintlylab.com`)
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+// ORANGE_ILF_ENGINE_ORIGINS (Life-Forms-Engines) zählt immer mit dazu.
+const originList = (raw) => [...new Set(String(raw || '').split(',')
+  .map((o) => { try { const u = new URL(o.trim()); return /^https?:$/.test(u.protocol) ? u.origin : ''; } catch { return ''; } })
+  .filter(Boolean))];
+export const TRUSTED_APP_ORIGINS = originList([
+  process.env.ORANGE_TRUSTED_APPS || 'http://localhost:5173,http://localhost:4173,https://mintlylab.com',
+  process.env.ORANGE_ILF_ENGINE_ORIGINS || '',
+].join(','));
 
 export const config = {
   version: APP_VERSION,
@@ -37,6 +40,12 @@ export const config = {
   rpName: RP_NAME,
   origins: ORIGINS,
   trustedAppOrigins: TRUSTED_APP_ORIGINS,
+  // Seiten, die die Wallet per iframe einbetten dürfen (Standard: keine, Clickjacking-Schutz).
+  frameAncestors: originList(process.env.ORANGE_FRAME_ANCESTORS),
+  // Zusätzliches Session-Cookie für das iframe (SameSite=None; Secure; Partitioned).
+  sessionCrossSite: ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.ORANGE_SESSION_CROSS_SITE || '').trim().toLowerCase(),
+  ),
 
   // Verfügbare IOTA-Netzwerke; Nutzer können in der App umschalten.
   iotaNetworks: ['testnet', 'devnet', 'mainnet'],

@@ -12,7 +12,10 @@ import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
+import { verifyPersonalMessageSignature } from '@iota/iota-sdk/verify';
 import { totpCode } from '../../server/totp.js';
 // Dieselben Übersetzungen wie die App verwenden statt harter Teiltexte –
 // robust gegen Sprachwechsel (App startet standardmäßig auf Englisch).
@@ -93,6 +96,36 @@ async function check(name, fn) {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
+// ---------- Zwei fremde Apps: eine freigegeben, eine nicht ----------
+const LOGIN_SECRET = 'e2e-login-secret-'.padEnd(40, 'x');
+const OWNER_MESSAGE = 'ilf.action.sign.v1 e2e';
+async function startApp() {
+  const calls = [];
+  const srv = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://x');
+    if (pathname !== '/favicon.ico') calls.push(pathname);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!pathname.startsWith('/api/')) {
+      res.setHeader('Content-Type', 'text/html');
+      return res.end('<!doctype html><title>App</title>');
+    }
+    res.setHeader('Content-Type', 'application/json');
+    if (pathname === '/api/auth/wallet/challenge') return res.end(JSON.stringify({ challenge: 'Login N1', nonce: 'N1' }));
+    if (pathname.startsWith('/api/mints/sign-payload/')) {
+      return res.end(JSON.stringify({ txBytesFull: Buffer.from('tx von der App').toString('base64'), cardId: 'c1' }));
+    }
+    if (pathname.startsWith('/api/shop/orange-bar/owner-sign/')) {
+      return res.end(JSON.stringify({ message_b64: Buffer.from(OWNER_MESSAGE).toString('base64') }));
+    }
+    res.statusCode = 404;
+    return res.end('{}');
+  });
+  await new Promise((ok) => { srv.listen(0, 'localhost', ok); });
+  return { origin: `http://localhost:${srv.address().port}`, calls, close: () => srv.close() };
+}
+const friendApp = await startApp();
+const evilApp = await startApp();
+
 // ---------- Server starten ----------
 const dataDir = mkdtempSync(join(tmpdir(), 'ob-e2e-'));
 const server = spawn(process.execPath, ['server/index.js'], {
@@ -103,6 +136,8 @@ const server = spawn(process.execPath, ['server/index.js'], {
     ORANGE_MASTER_KEY: 'ab'.repeat(32),
     ORANGE_ORIGINS: BASE,
     ORANGE_RP_ID: 'localhost',
+    ORANGE_TRUSTED_APPS: `http://localhost:5173,${friendApp.origin}`,
+    ORANGE_MINTLY_LOGIN_SECRET: LOGIN_SECRET,
     ORANGE_DISABLE_WATCHER: '1', // Balance-Watcher im Test aus (kein Netz)
     ORANGE_CUSTODIAL_MODE: E2E_CUSTODIAL ? '1' : '0',
   },
@@ -408,6 +443,10 @@ const ios = await newDevice(DEVICES.iphone);
       { timeout: 15000 });
   });
 }
+
+// Konto für „Andere Apps“ – hier angelegt, weil später das Rate-Limit greift.
+const appUser = E2E_CUSTODIAL ? null : await newDevice(DEVICES.iphone);
+if (appUser) await registerUser(appUser.page, 'appnutzer');
 
 // =========================================================================
 console.log(`\n— ${DEVICES.android.name} —`);
@@ -753,6 +792,92 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
   }
 }
 
+// ---------- Andere Apps: Anmeldung, Mint, Signatur ----------
+console.log('\n— Andere Apps —');
+{
+  // Eigenes Konto: Dem ersten wurde oben ein Passkey (samt verpacktem Seed) entfernt.
+  // Im Custodial-Lauf ist nur das erste Konto auf Self-Custody umgestellt.
+  const { page } = appUser || ios;
+  page.setDefaultTimeout(10000);
+  const q = (params) => `/?${new URLSearchParams(params)}`;
+  const { address } = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+  const submitted = [];
+  await page.route('**/api/wallet/tx/submit', (route) => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, digest: 'D1', status: 'success' }) });
+  });
+  const waitForApp = () => page.waitForURL((u) => u.origin === friendApp.origin, { timeout: 10000 });
+
+  await check('App-Login: Passkey bestätigen und angemeldet zurück zur App', async () => {
+    await page.goto(q({ app_login: '1', api: `${friendApp.origin}/api`, return: `${friendApp.origin}/spiel` }));
+    await waitForApp();
+    const u = new URL(page.url());
+    assert(u.pathname === '/spiel' && u.searchParams.get('ob_login') === '1', page.url());
+    assert(u.searchParams.get('ob_address') === address, 'falsche Adresse');
+    if (E2E_CUSTODIAL && u.searchParams.get('ob_signature')) return;
+    const expected = createHmac('sha256', LOGIN_SECRET)
+      .update(`${address.toLowerCase()}:N1:${u.searchParams.get('ob_exp')}`).digest('hex');
+    assert(u.searchParams.get('ob_attest') === expected, 'Bestätigung ungültig');
+  });
+
+  await check('Mint: Transaktion der freigegebenen App wird signiert, Seed bleibt im RAM', async () => {
+    await page.goto(q({ mint_sign: '1', token: 'T1', api: `${friendApp.origin}/api`, card_id: 'c1', return: `${friendApp.origin}/karten` }));
+    await waitForApp();
+    const u = new URL(page.url());
+    assert(u.searchParams.get('ob_status') === 'confirmed', page.url());
+    assert(submitted.length === 1 && Buffer.from(submitted[0].txBytesB64, 'base64').toString() === 'tx von der App', 'falsche Transaktion');
+    await page.goto('/');
+    const keys = await page.evaluate(() => Object.keys(sessionStorage).concat(Object.keys(localStorage)));
+    assert(!keys.some((k) => /unlock/.test(k)), `Seed-Speicher gefunden: ${keys}`);
+  });
+
+  await check('Sicherheit: Transaktion direkt im Link wird nie signiert', async () => {
+    submitted.length = 0;
+    const tx = encodeURIComponent(Buffer.from('boese tx').toString('base64'));
+    await page.goto('about:blank');
+    await page.goto(`${q({ mint_sign: '1', card_id: 'c1', return: `${evilApp.origin}/` })}#tx=${tx}`);
+    await page.waitForSelector('#toast:not(.hidden)');
+    await page.waitForTimeout(1000);
+    assert(submitted.length === 0, 'Transaktion wurde signiert');
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+  });
+
+  for (const [name, params] of [
+    ['mint_sign', { mint_sign: '1', token: 'T' }], ['mint_batch', { mint_batch: '1', batch: 'B' }],
+    ['burn_sign', { burn_sign: '1', token: 'T', nft_id: '0x1' }], ['burn_batch', { burn_batch: '1', batch: 'B' }],
+    ['void_sign', { void_sign: '1', token: 'T', nft_id: '0x1' }],
+  ]) {
+    await check(`Sicherheit: ${name} von nicht freigegebener App wird abgelehnt`, async () => {
+      submitted.length = 0; evilApp.calls.length = 0;
+      await page.goto(q({ ...params, card_id: 'c1', api: `${evilApp.origin}/api`, return: `${evilApp.origin}/` }));
+      await page.waitForFunction((txt) => document.querySelector('#toast')?.textContent === txt, t('app.untrusted'));
+      await page.waitForTimeout(300);
+      assert(!submitted.length && !evilApp.calls.length, 'fremde App wurde benutzt');
+      assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    });
+  }
+
+  const ownerSign = (engine) => q({
+    ilf_owner_sign: 'S1', engine, return: `${engine}/ei`, ilf_owner_sign_exp: '1', ilf_owner_sign_attest: 'a',
+  });
+  await check('Life Forms: Owner-Signatur geht gültig zurück ans Spiel', async () => {
+    await page.goto(ownerSign(friendApp.origin));
+    await page.click('#btn-ilf-owner-sign-run');
+    await waitForApp();
+    const signature = new URL(page.url()).searchParams.get('ob_owner_signature');
+    const key = await verifyPersonalMessageSignature(new TextEncoder().encode(OWNER_MESSAGE), signature);
+    assert(key.toIotaAddress() === address, 'Signatur gehört nicht zur Wallet');
+  });
+
+  await check('Sicherheit: Owner-Signatur für nicht freigegebene Engine wird abgelehnt', async () => {
+    evilApp.calls.length = 0;
+    await page.goto(ownerSign(evilApp.origin));
+    await page.click('#btn-ilf-owner-sign-run');
+    await page.waitForFunction((txt) => document.querySelector('#send-msg')?.textContent === txt, t('app.untrusted'));
+    assert(!evilApp.calls.length && new URL(page.url()).origin === BASE, 'fremde Engine wurde benutzt');
+  });
+}
+
 // ---------- Security-Header ----------
 await check('Security-Header gesetzt (CSP, Frame-Schutz, nosniff, no-store für API)', async () => {
   const page = (await newDevice(DEVICES.iphone)).page;
@@ -793,6 +918,8 @@ await check('Keine CSP-Verstöße im gesamten Lauf', async () => {
 // ---------- Abschluss ----------
 await browser.close();
 server.kill();
+friendApp.close();
+evilApp.close();
 
 console.log(`\n${'='.repeat(52)}\nE2E-Ergebnis: ${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);

@@ -52,7 +52,7 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 
 ### Upgrade notes for v1.2.5
 
-1. **ILF fork (wallet.mintlylab.com):** server fixes only apply once the files are taken over; client fixes (open redirect, custody ticket, CSP-compatible HTML) must also go into the fork's `app.js` – otherwise enabling self-custody fails there and the open redirect stays open. Checklist: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
+1. **ILF fork (wallet.mintlylab.com):** the fork's features and the Mintly patches now live in this repository. Back up the live version before switching: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
 2. **Master key:** with `NODE_ENV=production` the server no longer starts without `ORANGE_MASTER_KEY` *and* without `data/master.key`. With `data/master.key` it starts but warns – move the key into a secret (SECURITY.md 4.3). The first start stores a key fingerprint; a wrong key later stops the start.
 3. **Deploy workflow:** requires the new secret `DEPLOY_KNOWN_HOSTS` (SECURITY.md 4.2); recommended `DEPLOY_DB_PATH` for backups.
 4. **Games in redirect mode** must have their origin in the project's allowed origins or `ORANGE_TRUSTED_APPS`.

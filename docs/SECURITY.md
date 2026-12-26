@@ -120,26 +120,22 @@ wählen. Gegenmaßnahme ist das Rate-Limit (30/min pro IP bzw. /64). Wer das nic
 Nutzernamen nur als Anzeigename nutzen und Konten über den Passkey (discoverable credential,
 Login ohne Namen) identifizieren – das ist ein größerer Umbau der Anmeldung.
 
-### 3.3 ILF-Fork auf `wallet.mintlylab.com` (Hoch, betrieblich)
+### 3.3 Eine Wallet statt ILF-Fork (betrieblich)
 
-Der Live-Server läuft mit einem **ILF-Fork** (eigene `public/app.js`, `server/routes/ilf.js`,
-gepflegt per `scripts/patch-*.py`). Server-Fixes aus `main` greifen dort nur, wenn die Dateien
-übernommen werden; **Client-Fixes greifen nur, wenn die Fork-`app.js` sie ebenfalls enthält.**
-Ohne Übernahme in den Fork bleiben insbesondere offen bzw. gehen kaputt:
+Die Funktionen des ILF-Forks (Spiel-Verknüpfung, Ei-Mint/-Burn, Owner-Signatur, Marktplatz) und
+die Mintly-Patches (Mint, Burn, Gutschein-Entwertung, Fokus-Ansicht beim App-Login) liegen jetzt
+in diesem Repository. Regeln für alle Anfragen anderer Apps:
 
-| Fix | Was die Fork-`app.js` braucht |
-|---|---|
-| Open Redirect (`?pay`/`?verify`) | `return` nicht selbst lesen, sondern `GET …/request/:id?return=…` und nur `returnUrl` aus der Antwort verwenden (`returnQuery`/`trustedReturnUrl` aus `public/app.js`) |
-| `/custody/enable` mit Ticket | `enableTicket` aus `/custody/export/verify` an `/custody/enable` durchreichen – sonst scheitert die Self-Custody-Aktivierung (sicher, aber kaputt) |
-| CSP `script-src 'self'` | keine Inline-Skripte/`on…=`-Handler in der Fork-`index.html` – sonst blockiert der Browser sie |
-| Escaping in `innerHTML` | Fehlermeldungen/Server-Werte mit `escHtml` |
-| Reject nur angemeldet | nichts, sofern Anfragen erst nach dem Login angezeigt werden |
-| Login-Hinweis ohne Namens-Abfrage | `login.noPasskey`-Meldung (optional, sonst nur generischer Abbruch-Text) |
+- Nur Origins aus `ORANGE_TRUSTED_APPS` und `ORANGE_ILF_ENGINE_ORIGINS` – auch in der CSP (`connect-src`).
+- Zurück geht es nur zur selben Origin, von der die Anfrage kam.
+- Transaktionen kommen nur von der freigegebenen App, nie aus dem Link selbst.
+- Der Seed für Sammel-Mints liegt nur im RAM der Seite. Nach dem Neuladen ist wieder ein Passkey nötig.
+- Einbetten per iframe ist aus und muss mit `ORANGE_FRAME_ANCESTORS` erlaubt werden.
 
-**Empfehlung (dauerhaft):** den Fork als Branch `ilf` in dieses Repository holen, `main`
-regelmäßig hineinmergen und per Git deployen. Dann entfallen die `patch-*.py`-Skripte, und
-`git reset --hard` im Deploy überschreibt keine Handänderungen mehr. Bis dahin: nach jedem
-Deploy prüfen, dass die Patches noch angewendet sind (die Skripte sind idempotent).
+**Vor dem ersten Deploy:** Live-Stand sichern und mit diesem Stand vergleichen. Solange die
+Deploys von Life Forms (`deploy/sync_orange_bar_live.sh`) und CARDFORGE
+(`deploy/patch-orange-bar-*.mjs`) noch in die Live-Wallet schreiben, können sie Dateien
+überschreiben.
 
 ### 3.4 Gemeinsamer Helper für die Passkey-Prüfung (Architektur)
 
@@ -220,7 +216,7 @@ startet der Server nicht mehr, statt still einen neuen zu erzeugen.
 - [ ] `ORANGE_MINTLY_LOGIN_SECRET` gesetzt, falls externer App-Login genutzt wird (≥ 32 Zeichen, ≠ Master-Key, gleicher Wert bei der App)
 - [ ] Jede App mit eigenem Secret in `ORANGE_APP_LOGIN_SECRETS`, danach `ORANGE_APP_LOGIN_LEGACY=0` und `ORANGE_MINTLY_LOGIN_SECRET` entfernt
 - [ ] Apps auf Fragment-Modus umgestellt und in `ORANGE_APP_LOGIN_FRAGMENT` eingetragen (3.1)
-- [ ] ILF-Fork: Client-Fixes übernommen (3.3)
+- [ ] Live-Stand vor dem Umstieg gesichert, Life-Forms-/CARDFORGE-Deploys schreiben nicht mehr in die Wallet (3.3)
 - [ ] Admins geprüft: `npm run admin -- list` (bestehende Flags aus der alten Erster-Nutzer-Regel bleiben erhalten); in `ORANGE_ADMIN_USERS` User-IDs statt Nutzernamen
 - [ ] Bestehende Wallets geprüft: `address` passt zum gespeicherten `public_key`
 - [ ] Spiele im Redirect-Modus haben ihre Origin im Projekt (oder in `ORANGE_TRUSTED_APPS`) eingetragen

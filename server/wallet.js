@@ -144,7 +144,9 @@ export function displayFromObject(d) {
   const fields = d.content?.dataType === 'moveObject' && d.content.fields
     ? d.content.fields
     : {};
-  const name = fromDisplay.name || fields.name || fields.title || null;
+  const ilfName = (fields.creature_id && `ILF Creature · ${fields.creature_id}`)
+    || (fields.egg_id && `ILF Egg · ${fields.egg_id}`);
+  const name = fromDisplay.name || fields.name || fields.title || ilfName || null;
   const image_url = fromDisplay.image_url || fromDisplay.imageUrl
     || fields.image_url || fields.imageUrl || fields.url || null;
   const description = fromDisplay.description || fields.description || fields.rarity || null;

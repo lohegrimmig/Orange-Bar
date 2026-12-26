@@ -200,10 +200,31 @@ async function loadAppConfig() {
     state.version = cfg.version || state.version;
     state.barkeeperMode = cfg.barkeeperMode || 'open';
     state.rpId = cfg.rpId || null;
+    state.trustedApps = cfg.trustedApps || null;
     applyModeUi();
     applyBarkeeperUi();
     renderLegalFooters();
   } catch { /* Offline/Startup */ }
+}
+
+/**
+ * Transaktionen und Signaturen nur von freigegebenen Apps annehmen; zurück geht es
+ * nur zur selben App. Sonst könnte ein präparierter Link beliebige Tx vorlegen.
+ */
+async function assertTrustedApp(appUrl, returnUrl) {
+  state.trustedApps ||= (await api('/api/config')).trustedApps || [];
+  let origin;
+  let back;
+  try {
+    origin = new URL(appUrl).origin;
+    back = new URL(returnUrl).origin;
+  } catch { throw new Error(t('app.untrusted')); }
+  if (origin !== back || !state.trustedApps.includes(origin)) throw new Error(t('app.untrusted'));
+  // Direkt nach dem Start ist der Verwahrungsmodus evtl. noch nicht geladen – er entscheidet,
+  // wie signiert wird.
+  const custody = await api('/api/wallet/custody');
+  state.selfCustody = !!custody.selfCustody;
+  state.credentials = custody.credentials || [];
 }
 
 let cachedLegalFooter = null;
@@ -399,9 +420,77 @@ async function confirmWalletSetup() {
   }
 }
 // ---------- Auth ----------
+/** Async-Clipboard ist im fremden iframe ohne `clipboard-write` und auf
+ *  unsicheren Origins gesperrt. Dann bleibt nur der Auswahl-Fallback,
+ *  solange die Nutzeraktion noch gilt. */
+function clipboardWriteAllowed() {
+  if (!window.isSecureContext || !navigator.clipboard?.writeText) return false;
+  // Auf der eigenen Seite die Async-Clipboard nutzen. Im fremden iframe
+  // (Portal) fehlt sie, bis das iframe `clipboard-write` erlaubt – Chrome
+  // meldet das über featurePolicy, nicht immer über permissionsPolicy.
+  if (window.self === window.top) return true;
+  const policy = document.permissionsPolicy || document.featurePolicy;
+  if (!policy || typeof policy.allowsFeature !== 'function') return true;
+  try { return policy.allowsFeature('clipboard-write'); }
+  catch { return true; }
+}
+
+function copyWithExecCommand(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '0';
+  ta.style.left = '0';
+  ta.style.width = '2em';
+  ta.style.height = '2em';
+  ta.style.padding = '0';
+  ta.style.border = 'none';
+  ta.style.outline = 'none';
+  ta.style.boxShadow = 'none';
+  ta.style.background = 'transparent';
+  ta.style.fontSize = '16px';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); }
+  catch { ok = false; }
+  finally {
+    ta.remove();
+  }
+  return ok;
+}
+
+async function copyText(text) {
+  const value = String(text || '').trim();
+  if (!value) throw new Error('empty');
+  if (clipboardWriteAllowed()) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return;
+    } catch { /* Fallback, solange die Klick-Geste noch gilt */ }
+  }
+  if (!copyWithExecCommand(value)) throw new Error('copy failed');
+}
+
+/** In fremdem iframe (ILF-Portal): Storage Access + Partitioned-Cookies (Server: ORANGE_SESSION_CROSS_SITE). */
+async function ensureEmbedStorageAccess() {
+  if (window.self === window.top) return;
+  if (!document.requestStorageAccess) return;
+  try {
+    if (await document.hasStorageAccess()) return;
+    await document.requestStorageAccess();
+  } catch {
+    /* Nutzer hat abgelehnt oder Browser nutzt CHIPS ohne SAA */
+  }
+}
+
 async function register() {
   const username = $('#username').value.trim();
   setMsg($('#auth-msg'), '');
+  await ensureEmbedStorageAccess();
   show($('#wallet-setup-step'), false);
   hidePrfFailPanel();
   if (!state.custodialMode && state.prfSupported === false) {
@@ -430,6 +519,7 @@ async function register() {
 async function login() {
   const username = $('#username').value.trim();
   setMsg($('#auth-msg'), '');
+  await ensureEmbedStorageAccess();
   show($('#wallet-setup-step'), false);
   hidePrfFailPanel();
   try {
@@ -500,6 +590,11 @@ function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMod
   applyBarkeeperUi();
   goto('home');
   maybeHandlePayRequest();
+  maybeHandleMintSignRequest();
+  maybeHandleMintBatchRequest();
+  maybeHandleBurnSignRequest();
+  maybeHandleVoidSignRequest();
+  maybeHandleBurnBatchRequest();
   maybeShowAppLoginBanner();
   maybeHandleVerifyRequest();
   maybeHandleIlfMint();
@@ -1587,6 +1682,1077 @@ function trustedReturnUrl(res) {
   return typeof res.returnUrl === 'string' ? res.returnUrl : null;
 }
 
+
+// ---------- Mintly Lab NFT-Mint (?mint_sign=1 / ?mint_batch=1) ----------
+// maybeHandleMintSignRequest_v12
+const MINT_SIGN_STORE = 'mintly.mint_sign.v12';
+const MINT_BATCH_STORE = 'mintly.mint_batch.v12';
+// Frühere Patch-Versionen legten den Seed hier ab: Reste beim Start löschen.
+try {
+  for (const k of Object.keys(sessionStorage)) if (k.startsWith('mintly.mint_unlock.')) sessionStorage.removeItem(k);
+} catch { /* ignore */ }
+const DEFAULT_BATCH_GAP_MS = 5000;
+let mintSignReturnUrl = null;
+let mintBatchBusy = false;
+
+/** Unlock: Seed nur im RAM dieser Seite, nie im Browser-Speicher. */
+let mintUnlock = null; // { seed: Uint8Array, expiresAt }
+
+/** Vollflächen-Overlay: verdeckt Senden-Formular / leeren schwarzen Bereich. */
+function ensureMintTickerHost() {
+  let root = document.getElementById('mintly-mint-overlay');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'mintly-mint-overlay';
+    root.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:flex-start;justify-content:center;padding:max(16px,env(safe-area-inset-top,16px)) 16px 96px;background:rgba(4,10,14,0.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:auto;';
+    const card = document.createElement('div');
+    card.id = 'mintly-mint-ticker';
+    card.setAttribute('role', 'status');
+    card.style.cssText = 'width:100%;max-width:28rem;margin-top:12vh;background:rgba(8,28,36,0.98);color:#fff;border:1px solid rgba(8,145,178,0.55);border-radius:16px;padding:16px;box-shadow:0 16px 48px rgba(0,0,0,0.55);';
+    root.appendChild(card);
+    document.body.appendChild(root);
+  }
+  root.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  return document.getElementById('mintly-mint-ticker');
+}
+
+function hideMintTickerHost() {
+  const root = document.getElementById('mintly-mint-overlay');
+  if (root) root.style.display = 'none';
+  document.body.style.overflow = '';
+  try {
+    const pay = $('#pay-banner');
+    if (pay) show(pay, false);
+  } catch { /* ignore */ }
+}
+
+function clearMintUnlock() {
+  if (mintUnlock?.seed) {
+    try { mintUnlock.seed.fill(0); } catch { /* ignore */ }
+  }
+  mintUnlock = null;
+}
+
+function mintUnlockValid() {
+  if (!mintUnlock?.seed || !(mintUnlock.expiresAt > Date.now())) return false;
+  // Verhindere „gültigen“ aber geleerten Seed (alles 0)
+  let nonzero = false;
+  for (let i = 0; i < mintUnlock.seed.length; i++) {
+    if (mintUnlock.seed[i] !== 0) { nonzero = true; break; }
+  }
+  return nonzero;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Live-Ticker: erledigt / Rest / Fortschrittsbalken (+ optional Return-Button). */
+function renderMintBatchTicker(banner, opts) {
+  const total = opts.total || 0;
+  const done = opts.done || 0;
+  const failed = opts.failed || 0;
+  const current = opts.current || 0; // 1-basiert während Arbeit, 0 = idle
+  const remaining = Math.max(0, total - done - failed - (opts.inFlight ? 1 : 0));
+  const processed = done + failed;
+  const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  const status = escHtml(opts.status || '');
+  const waitSec = opts.waitSec;
+  banner.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:10px;width:100%">
+      <div style="font-weight:800;font-size:1.15rem;letter-spacing:0.01em">🃏 NFT-Mint ${current > 0 ? current + '/' + total : total + ' Karten'}</div>
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:0.95rem;font-variant-numeric:tabular-nums">
+        <span>✅ ${done} fertig</span>
+        <span>⏳ ${remaining} offen</span>
+        <span>${failed ? ('❌ ' + failed) : (pct + '%')}</span>
+      </div>
+      <div style="height:12px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:#0891b2;transition:width 0.25s ease"></div>
+      </div>
+      <div style="font-size:0.9rem;color:rgba(255,255,255,0.78);line-height:1.4">${status}${waitSec != null ? (' · noch ' + waitSec + 's Pause') : ''}</div>
+      <div style="margin-top:2px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1)">
+        <div style="font-size:0.78rem;font-weight:700;color:rgba(255,255,255,0.9);margin-bottom:6px">Was passiert hier? (ganz einfach)</div>
+        <div style="font-size:0.78rem;color:rgba(255,255,255,0.72);line-height:1.45">
+          <strong style="color:#fff">Mint</strong> heißt: Wir stempeln dein Sammelbild dauerhaft auf die Blockchain.
+          Danach ist es unveränderlich und nachweisbar deins.
+          Dafür zahlst du ein bisschen IOTA als Netzwerkgebühr und Speicher-Kaution – die Kaution kann später beim Löschen (Burn) wieder frei werden.
+        </div>
+        <div style="font-size:0.72rem;color:rgba(255,255,255,0.55);margin-top:8px;line-height:1.4">
+          Balken = Fortschritt · ✅ fertig · ⏳ noch offen · Fenster offen lassen · Passkey nur einmal.
+        </div>
+      </div>
+    </div>
+  `;
+  if (opts.showReturn) {
+    const wrap = banner.firstElementChild || banner;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Zurück zur App';
+    btn.style.cssText = 'margin-top:8px;align-self:stretch;padding:0.85rem 1rem;font-weight:700;border:0;border-radius:12px;background:#0891b2;color:#fff;cursor:pointer;font-size:1rem;width:100%';
+    btn.addEventListener('click', () => {
+      if (typeof opts.onReturn === 'function') opts.onReturn();
+    });
+    wrap.appendChild(btn);
+  }
+}
+
+async function sleepWithTicker(banner, baseOpts, gapMs) {
+  const steps = Math.max(1, Math.ceil(gapMs / 250));
+  const stepMs = gapMs / steps;
+  for (let s = steps; s >= 1; s--) {
+    const waitSec = Math.max(1, Math.ceil((s * stepMs) / 1000));
+    renderMintBatchTicker(banner, { ...baseOpts, waitSec, status: baseOpts.status || 'Pause für Gas/Chain – kein Passkey nötig' });
+    await sleepMs(stepMs);
+  }
+}
+
+(function persistMintSignRequestEarly() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.get('mint_sign') === '1') {
+      sessionStorage.setItem(MINT_SIGN_STORE, JSON.stringify({
+        returnUrl: params.get('return'),
+        token: params.get('token'),
+        api: params.get('api'),
+        cardId: params.get('card_id'),
+      }));
+    } else if (params.get('mint_batch') === '1') {
+      sessionStorage.setItem(MINT_BATCH_STORE, JSON.stringify({
+        returnUrl: params.get('return'),
+        batchId: params.get('batch'),
+        api: params.get('api'),
+      }));
+    } else {
+      // Frische Navigation ohne Mint-Deep-Link → alten Store verwerfen
+      sessionStorage.removeItem(MINT_SIGN_STORE);
+      sessionStorage.removeItem(MINT_BATCH_STORE);
+      try {
+        for (const k of ['v8','v9','v10','v11']) {
+          sessionStorage.removeItem('mintly.mint_sign.' + k);
+          sessionStorage.removeItem('mintly.mint_batch.' + k);
+        }
+      } catch { /* ignore */ }
+      hideMintTickerHost();
+    }
+  } catch { /* ignore */ }
+})();
+
+async function ensureMintUnlock(keys, ttlSec, msgEl) {
+  if (mintUnlockValid()) return mintUnlock;
+  clearMintUnlock();
+  setMsg(msgEl, t('pay.check'), true);
+  const out = await getPrfOutput(keys.map((k) => k.credential_id));
+  if (!out) throw new Error(t('sc.noprf'));
+  const row = keys.find((k) => k.credential_id === out.credentialId);
+  if (!row) throw new Error(t('sc.nokey'));
+  const seed = await unwrapSeed(row.wrapped, out.prf);
+  // Eigene Kopie – Signatur-Libs dürfen den Unlock-Seed nicht leeren
+  const seedCopy = new Uint8Array(seed);
+  try { seed.fill(0); } catch { /* ignore */ }
+  const ttlMs = Math.max(60, Number(ttlSec) || 300) * 1000;
+  mintUnlock = { seed: seedCopy, expiresAt: Date.now() + ttlMs };
+  return mintUnlock;
+}
+
+async function signProvidedTxWithUnlock(txBytesB64, msgEl, ttlSec) {
+  if (!usesSelfCustodySigning()) {
+    throw new Error('Mint-Signatur nur im Self-Custody-Modus verfügbar.');
+  }
+  const { keys } = await api('/api/wallet/custody');
+  const unlock = await ensureMintUnlock(keys, ttlSec, msgEl);
+  // Pro Signatur frische Kopie – Unlock bleibt erhalten
+  const seedForSign = new Uint8Array(unlock.seed);
+  const signatureB64 = await signIotaTransactionBytes(b64ToU8(txBytesB64), seedForSign);
+  try { seedForSign.fill(0); } catch { /* ignore */ }
+  setMsg(msgEl, t('sc.submitting'), true);
+  return api('/api/wallet/tx/submit', { txBytesB64, signatureB64 });
+}
+
+async function fetchFreshMintTx(apiBase, token) {
+  const res = await fetch(apiBase + '/mints/sign-payload/' + encodeURIComponent(token));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  const txB64 = data.txBytesFull || data.txBytes || null;
+  if (!txB64) throw new Error('Keine Mint-TX');
+  return { txB64, cardId: data.cardId || null };
+}
+
+async function postMintBatchResults(apiBase, batchId, results) {
+  try {
+    const res = await fetch(apiBase + '/mints/batch-sign-results/' + encodeURIComponent(batchId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ results }),
+    });
+    if (!res.ok) {
+      console.warn('[mint-batch] results POST', res.status);
+    }
+  } catch (err) {
+    console.warn('[mint-batch] results POST failed', err);
+  }
+}
+
+async function maybeHandleMintSignRequest() {
+  const params = new URLSearchParams(location.search);
+  let stored = null;
+  try { stored = JSON.parse(sessionStorage.getItem(MINT_SIGN_STORE) || 'null'); } catch { stored = null; }
+
+  if (params.get('mint_sign') !== '1' && !stored) return;
+  if (params.get('mint_batch') === '1' || sessionStorage.getItem(MINT_BATCH_STORE)) return;
+  if (params.get('app_login') === '1' || params.get('pay')) return;
+
+  const requestedReturn = params.get('return') || stored?.returnUrl || null;
+  const token = params.get('token') || stored?.token || null;
+  const apiBase = (params.get('api') || stored?.api || '').replace(/\/+$/, '');
+  let cardId = params.get('card_id') || stored?.cardId || null;
+  // Tx nie aus dem Link übernehmen, nur von der freigegebenen App laden.
+  let txB64 = null;
+
+  history.replaceState({}, '', location.pathname);
+  try {
+    await assertTrustedApp(apiBase, requestedReturn);
+    mintSignReturnUrl = requestedReturn;
+  } catch (err) {
+    mintSignReturnUrl = null;
+    sessionStorage.removeItem(MINT_SIGN_STORE);
+    toast(err.message);
+    return;
+  }
+
+  if (token && apiBase) {
+    try {
+      const fresh = await fetchFreshMintTx(apiBase, token);
+      txB64 = fresh.txB64;
+      if (!cardId) cardId = fresh.cardId;
+    } catch (err) {
+      toast('Mint-Payload nicht ladbar: ' + (err.message || err));
+      try { sessionStorage.removeItem(MINT_SIGN_STORE); } catch { /* ignore */ }
+      redirectMintSign('rejected', null, cardId);
+      return;
+    }
+  }
+
+  if (!txB64 || !cardId) {
+    toast('Mint-Anfrage unvollständig');
+    try { sessionStorage.removeItem(MINT_SIGN_STORE); } catch { /* ignore */ }
+    redirectMintSign('rejected', null, cardId);
+    return;
+  }
+  if (needsCustodyMigration()) {
+    toast(t('sc.migrate'));
+    try { sessionStorage.removeItem(MINT_SIGN_STORE); } catch { /* ignore */ }
+    redirectMintSign('rejected', null, cardId);
+    return;
+  }
+  const banner = ensureMintTickerHost();
+  banner.innerHTML = mintUnlockValid()
+    ? `🃏 NFT-Mint für Mintly Lab<br><span class="muted">Unlock aktiv – wird signiert …</span>`
+    : `🃏 NFT-Mint für Mintly Lab<br><span class="muted">Passkey bestätigen …</span>`;
+  show(banner, true);
+  try {
+    const result = await signProvidedTxWithUnlock(txB64, banner, 300);
+    try { sessionStorage.removeItem(MINT_SIGN_STORE); } catch { /* ignore */ }
+    toast('✅ NFT gemintet');
+    redirectMintSign('confirmed', result.digest, cardId);
+  } catch (err) {
+    show(banner, false);
+    clearMintUnlock();
+    try { sessionStorage.removeItem(MINT_SIGN_STORE); } catch { /* ignore */ }
+    toast(err.message || 'Mint fehlgeschlagen');
+    redirectMintSign('rejected', null, cardId);
+  }
+}
+
+async function maybeHandleMintBatchRequest() {
+  if (mintBatchBusy) return;
+
+  const params = new URLSearchParams(location.search);
+  let stored = null;
+  try { stored = JSON.parse(sessionStorage.getItem(MINT_BATCH_STORE) || 'null'); } catch { stored = null; }
+
+  if (params.get('mint_batch') !== '1' && !stored) return;
+  if (params.get('app_login') === '1' || params.get('pay')) return;
+
+  mintBatchBusy = true;
+  const requestedReturn = params.get('return') || stored?.returnUrl || null;
+  const batchId = params.get('batch') || stored?.batchId || null;
+  const apiBase = (params.get('api') || stored?.api || '').replace(/\/+$/, '');
+
+  history.replaceState({}, '', location.pathname);
+  try {
+    await assertTrustedApp(apiBase, requestedReturn);
+    mintSignReturnUrl = requestedReturn;
+  } catch (err) {
+    mintBatchBusy = false;
+    mintSignReturnUrl = null;
+    sessionStorage.removeItem(MINT_BATCH_STORE);
+    toast(err.message);
+    return;
+  }
+
+  if (!batchId || !apiBase) {
+    mintBatchBusy = false;
+    toast('Mint-Batch unvollständig');
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    redirectMintBatch('rejected', batchId);
+    return;
+  }
+  if (needsCustodyMigration()) {
+    mintBatchBusy = false;
+    toast(t('sc.migrate'));
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    redirectMintBatch('rejected', batchId);
+    return;
+  }
+
+  let items = [];
+  let unlockTtlSec = 300;
+  let batchGapMs = DEFAULT_BATCH_GAP_MS;
+  try {
+    const res = await fetch(apiBase + '/mints/batch-sign-payload/' + encodeURIComponent(batchId));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    items = Array.isArray(data.items) ? data.items : [];
+    unlockTtlSec = data.unlockTtlSec || 300;
+    batchGapMs = Math.max(1500, Number(data.batchGapMs) || DEFAULT_BATCH_GAP_MS);
+  } catch (err) {
+    mintBatchBusy = false;
+    toast('Batch-Payload nicht ladbar: ' + (err.message || err));
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    redirectMintBatch('rejected', batchId);
+    return;
+  }
+
+  if (!items.length) {
+    mintBatchBusy = false;
+    toast('Keine Mints im Batch');
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    redirectMintBatch('rejected', batchId);
+    return;
+  }
+
+  const banner = ensureMintTickerHost();
+  const estMin = Math.max(1, Math.ceil((items.length * (batchGapMs + 2500)) / 60000));
+  renderMintBatchTicker(banner, {
+    total: items.length,
+    done: 0,
+    failed: 0,
+    current: 0,
+    status: 'Zuerst einmal Passkey / Face ID – dann automatisch (ca. ' + estMin + ' Min.)',
+  });
+  show(banner, true);
+
+  const results = [];
+  try {
+    // Einmal Unlock VOR der Schleife – danach kein getPrfOutput mehr
+    if (!usesSelfCustodySigning()) throw new Error('Mint-Signatur nur im Self-Custody-Modus verfügbar.');
+    const { keys } = await api('/api/wallet/custody');
+    if (!mintUnlockValid()) {
+      renderMintBatchTicker(banner, {
+        total: items.length,
+        done: 0,
+        failed: 0,
+        current: 0,
+        status: 'Passkey / Face ID einmal bestätigen …',
+      });
+      await ensureMintUnlock(keys, unlockTtlSec, banner);
+    } else {
+      renderMintBatchTicker(banner, {
+        total: items.length,
+        done: 0,
+        failed: 0,
+        current: 0,
+        status: 'Unlock aktiv – starte Mints …',
+      });
+    }
+    if (!mintUnlockValid()) throw new Error(t('sc.noprf'));
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const doneSoFar = results.filter((r) => r.status === 'confirmed').length;
+      const failedSoFar = results.filter((r) => r.status === 'rejected').length;
+      renderMintBatchTicker(banner, {
+        total: items.length,
+        done: doneSoFar,
+        failed: failedSoFar,
+        current: i + 1,
+        inFlight: true,
+        status: 'Signieren & senden …',
+      });
+      if (!it.signToken) {
+        results.push({ cardId: it.cardId, status: 'rejected', digest: null, error: 'no_token' });
+        await postMintBatchResults(apiBase, batchId, results);
+        continue;
+      }
+      try {
+        if (!mintUnlockValid()) {
+          await ensureMintUnlock(keys, unlockTtlSec, banner);
+        }
+        const fresh = await fetchFreshMintTx(apiBase, it.signToken);
+        const cardId = fresh.cardId || it.cardId;
+        const seedForSign = new Uint8Array(mintUnlock.seed);
+        const signatureB64 = await signIotaTransactionBytes(b64ToU8(fresh.txB64), seedForSign);
+        try { seedForSign.fill(0); } catch { /* ignore */ }
+        const result = await api('/api/wallet/tx/submit', { txBytesB64: fresh.txB64, signatureB64 });
+        results.push({ cardId, status: 'confirmed', digest: result.digest });
+        await postMintBatchResults(apiBase, batchId, results);
+        if (mintUnlock) {
+          mintUnlock.expiresAt = Math.max(mintUnlock.expiresAt, Date.now() + 60_000);
+        }
+        const doneNow = results.filter((r) => r.status === 'confirmed').length;
+        const failedNow = results.filter((r) => r.status === 'rejected').length;
+        if (i < items.length - 1) {
+          await sleepWithTicker(banner, {
+            total: items.length,
+            done: doneNow,
+            failed: failedNow,
+            current: i + 1,
+            status: 'Fertig – Pause für Gas/Chain',
+          }, batchGapMs);
+        } else {
+          renderMintBatchTicker(banner, {
+            total: items.length,
+            done: doneNow,
+            failed: failedNow,
+            current: items.length,
+            status: 'Alle erledigt.',
+          });
+        }
+      } catch (err) {
+        results.push({
+          cardId: it.cardId,
+          status: 'rejected',
+          digest: null,
+          error: String(err.message || err),
+        });
+        await postMintBatchResults(apiBase, batchId, results);
+        const doneNow = results.filter((r) => r.status === 'confirmed').length;
+        const failedNow = results.filter((r) => r.status === 'rejected').length;
+        renderMintBatchTicker(banner, {
+          total: items.length,
+          done: doneNow,
+          failed: failedNow,
+          current: i + 1,
+          status: 'Fehler: ' + String(err.message || err).slice(0, 80),
+        });
+        if (/noprf|nokey|Passkey|WebAuthn|NotAllowed|Abort/i.test(String(err.message || err))) {
+          clearMintUnlock();
+          break;
+        }
+        if (i < items.length - 1) {
+          await sleepWithTicker(banner, {
+            total: items.length,
+            done: doneNow,
+            failed: failedNow,
+            current: i + 1,
+            status: 'Weiter mit nächster Karte',
+          }, batchGapMs);
+        }
+      }
+    }
+
+    try {
+      await postMintBatchResults(apiBase, batchId, results);
+    } catch { /* ignore */ }
+
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    const ok = results.filter((r) => r.status === 'confirmed').length;
+    const failedFinal = results.filter((r) => r.status === 'rejected').length;
+    toast(ok ? ('✅ ' + ok + '/' + items.length + ' NFTs gemintet') : 'Mint-Batch fehlgeschlagen');
+    clearMintUnlock();
+    renderMintBatchTicker(banner, {
+      total: items.length,
+      done: ok,
+      failed: failedFinal,
+      current: items.length,
+      status: ok === items.length
+        ? 'Fertig – alle NFTs gemintet.'
+        : (ok > 0 ? (ok + ' von ' + items.length + ' gemintet.') : 'Batch fehlgeschlagen.'),
+      showReturn: true,
+      onReturn: () => {
+        mintBatchBusy = false;
+        redirectMintBatch(ok > 0 ? 'confirmed' : 'rejected', batchId);
+      },
+    });
+  } catch (err) {
+    clearMintUnlock();
+    try { await postMintBatchResults(apiBase, batchId, results); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(MINT_BATCH_STORE); } catch { /* ignore */ }
+    toast(err.message || 'Mint-Batch fehlgeschlagen');
+    show(banner, true);
+    const okCatch = results.filter((r) => r.status === 'confirmed').length;
+    renderMintBatchTicker(banner, {
+      total: items.length,
+      done: okCatch,
+      failed: Math.max(0, results.length - okCatch),
+      current: 0,
+      status: String(err.message || 'Mint-Batch fehlgeschlagen').slice(0, 120),
+      showReturn: true,
+      onReturn: () => {
+        mintBatchBusy = false;
+        redirectMintBatch(okCatch > 0 ? 'confirmed' : 'rejected', batchId);
+      },
+    });
+  }
+}
+
+function redirectMintSign(status, digest, cardId) {
+  hideMintTickerHost();
+  if (!mintSignReturnUrl) return;
+  try {
+    const url = new URL(mintSignReturnUrl, location.origin);
+    if (!/^https?:$/.test(url.protocol)) return;
+    url.searchParams.set('ob_mint', '1');
+    url.searchParams.set('ob_status', status);
+    if (digest) url.searchParams.set('ob_digest', digest);
+    if (cardId) url.searchParams.set('card_id', cardId);
+    location.href = url.toString();
+  } catch { /* ungültige return-URL */ }
+}
+
+function redirectMintBatch(status, batchId) {
+  hideMintTickerHost();
+  if (!mintSignReturnUrl) return;
+  try {
+    const url = new URL(mintSignReturnUrl, location.origin);
+    if (!/^https?:$/.test(url.protocol)) return;
+    url.searchParams.set('ob_mint_batch', '1');
+    url.searchParams.set('ob_status', status);
+    if (batchId) url.searchParams.set('batch', batchId);
+    location.href = url.toString();
+  } catch { /* ungültige return-URL */ }
+}
+
+
+// ---------- Mintly Lab NFT-Burn (?burn_sign=1 / ?burn_batch=1) ----------
+// maybeHandleBurnSignRequest_v7
+const BURN_SIGN_STORE = 'mintly.burn_sign.v7';
+const BURN_BATCH_STORE = 'mintly.burn_batch.v7';
+const DEFAULT_BURN_GAP_MS = 4000;
+/** Nur echte Passkey-/WebAuthn-Abbrüche – NICHT Chain-„aborted“ (Gas/Version). */
+const BURN_AUTH_ABORT_RE = /noprf|nokey|Passkey|WebAuthn|NotAllowedError|AbortError|The operation either timed out or was not allowed/i;
+const BURN_RETRYABLE_RE = /version|objectnotfound|object.?not.?found|aborted|concurrent|stale|referenced|lock|congest/i;
+let burnSignReturnUrl = null;
+let burnBatchBusy = false;
+
+/** Vollflächen-Overlay: verdeckt Senden-Formular / leeren schwarzen Bereich. */
+function ensureBurnTickerHost() {
+  let root = document.getElementById('mintly-burn-overlay');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'mintly-burn-overlay';
+    root.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:flex-start;justify-content:center;padding:max(16px,env(safe-area-inset-top,16px)) 16px 96px;background:rgba(6,4,8,0.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:auto;';
+    const card = document.createElement('div');
+    card.id = 'mintly-burn-ticker';
+    card.setAttribute('role', 'status');
+    card.style.cssText = 'width:100%;max-width:28rem;margin-top:12vh;background:rgba(40,12,18,0.98);color:#fff;border:1px solid rgba(225,29,72,0.55);border-radius:16px;padding:16px;box-shadow:0 16px 48px rgba(0,0,0,0.55);';
+    root.appendChild(card);
+    document.body.appendChild(root);
+  }
+  root.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  return document.getElementById('mintly-burn-ticker');
+}
+
+function hideBurnTickerHost() {
+  const root = document.getElementById('mintly-burn-overlay');
+  if (root) root.style.display = 'none';
+  document.body.style.overflow = '';
+  try {
+    const pay = $('#pay-banner');
+    if (pay) show(pay, false);
+  } catch { /* ignore */ }
+}
+
+(function persistBurnSignRequestEarly() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.get('burn_sign') === '1') {
+      sessionStorage.setItem(BURN_SIGN_STORE, JSON.stringify({
+        returnUrl: params.get('return'),
+        token: params.get('token'),
+        api: params.get('api'),
+        cardId: params.get('card_id'),
+        nftId: params.get('nft_id'),
+      }));
+    } else if (params.get('burn_batch') === '1') {
+      sessionStorage.setItem(BURN_BATCH_STORE, JSON.stringify({
+        returnUrl: params.get('return'),
+        batch: params.get('batch'),
+        api: params.get('api'),
+      }));
+    } else {
+      // Frische Navigation ohne Burn-Deep-Link → keinen alten Batch wiederbeleben
+      // (sonst blockiert Overlay den App-Login / Passkey).
+      sessionStorage.removeItem(BURN_SIGN_STORE);
+      sessionStorage.removeItem(BURN_BATCH_STORE);
+      try {
+        sessionStorage.removeItem('mintly.burn_sign.v2');
+        sessionStorage.removeItem('mintly.burn_batch.v2');
+        sessionStorage.removeItem('mintly.burn_sign.v3');
+        sessionStorage.removeItem('mintly.burn_batch.v3');
+        sessionStorage.removeItem('mintly.burn_sign.v4');
+        sessionStorage.removeItem('mintly.burn_batch.v4');
+        sessionStorage.removeItem('mintly.burn_sign.v5');
+        sessionStorage.removeItem('mintly.burn_batch.v5');
+        sessionStorage.removeItem('mintly.burn_sign.v6');
+        sessionStorage.removeItem('mintly.burn_batch.v6');
+      } catch { /* ignore */ }
+      hideBurnTickerHost();
+    }
+  } catch { /* ignore */ }
+})();
+
+async function fetchFreshBurnTx(apiBase, token) {
+  const res = await fetch(apiBase + '/burns/sign-payload/' + encodeURIComponent(token));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  const txB64 = data.txBytesFull || data.txBytes || null;
+  if (!txB64) throw new Error('Keine Burn-TX');
+  return { txB64, cardId: data.cardId || null, nftId: data.nftId || null };
+}
+
+async function postBurnBatchResults(apiBase, batchId, results) {
+  try {
+    await fetch(apiBase + '/burns/batch-sign-results/' + encodeURIComponent(batchId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ results }),
+    });
+  } catch { /* ignore */ }
+}
+
+function renderBurnBatchTicker(banner, opts) {
+  const total = opts.total || 0;
+  const done = opts.done || 0;
+  const failed = opts.failed || 0;
+  const current = opts.current || 0;
+  const remaining = Math.max(0, total - done - failed - (opts.inFlight ? 1 : 0));
+  const processed = done + failed;
+  const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  banner.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:10px;width:100%">
+      <div style="font-weight:800;font-size:1.15rem;letter-spacing:0.01em">🔥 NFT-Burn ${current > 0 ? current + '/' + total : total + ' NFTs'}</div>
+      <div style="display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums;font-size:0.95rem">
+        <span>✅ ${done} fertig</span><span>⏳ ${remaining} offen</span><span>${failed ? ('❌ ' + failed) : (pct + '%')}</span>
+      </div>
+      <div style="height:12px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:#e11d48;transition:width 0.25s ease"></div>
+      </div>
+      <div style="font-size:0.9rem;color:rgba(255,255,255,0.78);line-height:1.4">${escHtml(opts.status || '')}${opts.waitSec != null ? (' · noch ' + opts.waitSec + 's') : ''}</div>
+      <div style="margin-top:2px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1)">
+        <div style="font-size:0.78rem;font-weight:700;color:rgba(255,255,255,0.9);margin-bottom:6px">Was passiert hier? (ganz einfach)</div>
+        <div style="font-size:0.78rem;color:rgba(255,255,255,0.72);line-height:1.45">
+          Ein NFT ist wie ein digitales Sammelbild auf der Blockchain: einmal da, unveränderlich und nachweisbar deins.
+          <strong style="color:#fff">Burn</strong> heißt: Wir werfen dieses Bild endgültig weg.
+          Die IOTA, die beim Erstellen als Speicher-Kaution hinterlegt wurden, werden dabei wieder freigegeben (kleine Netzwerkgebühren können abgehen).
+        </div>
+        <div style="font-size:0.72rem;color:rgba(255,255,255,0.55);margin-top:8px;line-height:1.4">
+          Balken = Fortschritt · ✅ weg · ⏳ noch dran · Fenster offen lassen · Passkey nur einmal.
+        </div>
+      </div>
+    </div>
+  `;
+  if (opts.showReturn) {
+    const wrap = banner.firstElementChild || banner;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Zurück zur App';
+    btn.style.cssText = 'margin-top:8px;align-self:stretch;padding:0.85rem 1rem;font-weight:700;border:0;border-radius:12px;background:#e11d48;color:#fff;cursor:pointer;font-size:1rem;width:100%';
+    btn.addEventListener('click', () => { if (typeof opts.onReturn === 'function') opts.onReturn(); });
+    wrap.appendChild(btn);
+  }
+}
+
+async function sleepWithBurnTicker(banner, baseOpts, gapMs) {
+  const steps = Math.max(1, Math.ceil(gapMs / 250));
+  const stepMs = gapMs / steps;
+  for (let s = steps; s >= 1; s--) {
+    renderBurnBatchTicker(banner, { ...baseOpts, waitSec: Math.max(1, Math.ceil((s * stepMs) / 1000)), status: baseOpts.status || 'Pause' });
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+}
+
+async function maybeHandleBurnSignRequest() {
+  const params = new URLSearchParams(location.search);
+  let stored = null;
+  try { stored = JSON.parse(sessionStorage.getItem(BURN_SIGN_STORE) || 'null'); } catch { stored = null; }
+  if (params.get('burn_sign') !== '1' && !stored) return;
+  if (params.get('burn_batch') === '1' || params.get('mint_batch') === '1' || params.get('mint_sign') === '1') return;
+  if (params.get('app_login') === '1' || params.get('pay')) return;
+  if (burnBatchBusy) return;
+
+  const requestedReturn = params.get('return') || stored?.returnUrl || null;
+  const token = params.get('token') || stored?.token || null;
+  const apiBase = (params.get('api') || stored?.api || '').replace(/\/+$/, '');
+  let cardId = params.get('card_id') || stored?.cardId || null;
+  let nftId = params.get('nft_id') || stored?.nftId || null;
+  history.replaceState({}, '', location.pathname);
+  try {
+    await assertTrustedApp(apiBase, requestedReturn);
+    burnSignReturnUrl = requestedReturn;
+  } catch (err) {
+    burnSignReturnUrl = null;
+    sessionStorage.removeItem(BURN_SIGN_STORE);
+    toast(err.message);
+    return;
+  }
+
+  let txB64 = null;
+  if (token && apiBase) {
+    try {
+      const fresh = await fetchFreshBurnTx(apiBase, token);
+      txB64 = fresh.txB64;
+      if (!cardId) cardId = fresh.cardId;
+      if (!nftId) nftId = fresh.nftId;
+    } catch (err) {
+      toast('Burn-Payload nicht ladbar: ' + (err.message || err));
+      try { sessionStorage.removeItem(BURN_SIGN_STORE); } catch { /* ignore */ }
+      redirectBurnSign('rejected', null, cardId, nftId);
+      return;
+    }
+  }
+  if (!txB64 || !nftId) {
+    toast('Burn-Anfrage unvollständig');
+    try { sessionStorage.removeItem(BURN_SIGN_STORE); } catch { /* ignore */ }
+    redirectBurnSign('rejected', null, cardId, nftId);
+    return;
+  }
+  if (typeof needsCustodyMigration === 'function' && needsCustodyMigration()) {
+    toast(typeof t === 'function' ? t('sc.migrate') : 'Self-Custody erforderlich');
+    try { sessionStorage.removeItem(BURN_SIGN_STORE); } catch { /* ignore */ }
+    redirectBurnSign('rejected', null, cardId, nftId);
+    return;
+  }
+
+  const banner = ensureBurnTickerHost();
+  banner.innerHTML = '🔥 NFT vernichten<br><span class="muted">Passkey bestätigen …</span><br><span class="muted" style="display:block;margin-top:8px;font-size:0.8rem;line-height:1.35">Ganz einfach: Das digitale Sammelbild wird endgültig von der Blockchain gelöscht. Hinterlegte IOTA-Speicher-Kaution wird wieder freigegeben.</span>';
+  show(banner, true);
+  try {
+    if (typeof signProvidedTxWithUnlock !== 'function') throw new Error('Mint-Unlock-Patch fehlt');
+    const result = await signProvidedTxWithUnlock(txB64, banner, 300);
+    try { sessionStorage.removeItem(BURN_SIGN_STORE); } catch { /* ignore */ }
+    toast('🔥 NFT vernichtet');
+    redirectBurnSign('confirmed', result.digest, cardId, nftId);
+  } catch (err) {
+    show(banner, false);
+    try { sessionStorage.removeItem(BURN_SIGN_STORE); } catch { /* ignore */ }
+    toast(err.message || 'Burn fehlgeschlagen');
+    redirectBurnSign('rejected', null, cardId, nftId);
+  }
+}
+
+async function maybeHandleBurnBatchRequest() {
+  const params = new URLSearchParams(location.search);
+  let stored = null;
+  try { stored = JSON.parse(sessionStorage.getItem(BURN_BATCH_STORE) || 'null'); } catch { stored = null; }
+  if (params.get('burn_batch') !== '1' && !stored) return;
+  if (params.get('app_login') === '1' || params.get('pay')) return;
+  if (burnBatchBusy) return;
+  burnBatchBusy = true;
+
+  const requestedReturn = params.get('return') || stored?.returnUrl || null;
+  const batchId = params.get('batch') || stored?.batch || null;
+  const apiBase = (params.get('api') || stored?.api || '').replace(/\/+$/, '');
+  history.replaceState({}, '', location.pathname);
+  try {
+    await assertTrustedApp(apiBase, requestedReturn);
+    burnSignReturnUrl = requestedReturn;
+  } catch (err) {
+    burnBatchBusy = false;
+    burnSignReturnUrl = null;
+    sessionStorage.removeItem(BURN_BATCH_STORE);
+    toast(err.message);
+    return;
+  }
+
+  if (!batchId || !apiBase) {
+    burnBatchBusy = false;
+    toast('Burn-Batch unvollständig');
+    redirectBurnBatch('rejected', batchId);
+    return;
+  }
+
+  let items = [];
+  let unlockTtlSec = 300;
+  let batchGapMs = DEFAULT_BURN_GAP_MS;
+  try {
+    const res = await fetch(apiBase + '/burns/batch-sign-payload/' + encodeURIComponent(batchId));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    items = data.items || [];
+    unlockTtlSec = data.unlockTtlSec || 300;
+    batchGapMs = data.batchGapMs || DEFAULT_BURN_GAP_MS;
+  } catch (err) {
+    burnBatchBusy = false;
+    toast('Burn-Batch nicht ladbar: ' + (err.message || err));
+    redirectBurnBatch('rejected', batchId);
+    return;
+  }
+
+  if (!items.length) {
+    burnBatchBusy = false;
+    toast('Keine Burns im Batch');
+    redirectBurnBatch('rejected', batchId);
+    return;
+  }
+
+  const banner = ensureBurnTickerHost();
+  renderBurnBatchTicker(banner, { total: items.length, done: 0, failed: 0, status: 'Zuerst einmal Passkey …' });
+  show(banner, true);
+  const results = [];
+  try {
+    if (!usesSelfCustodySigning()) throw new Error('Burn nur im Self-Custody-Modus');
+    const { keys } = await api('/api/wallet/custody');
+    if (typeof mintUnlockValid === 'function' && !mintUnlockValid()) {
+      renderBurnBatchTicker(banner, { total: items.length, status: 'Passkey / Face ID einmal bestätigen …' });
+      await ensureMintUnlock(keys, unlockTtlSec, banner);
+    }
+    if (typeof mintUnlockValid === 'function' && !mintUnlockValid()) throw new Error(t('sc.noprf'));
+
+    let stopBatch = false;
+    for (let i = 0; i < items.length; i++) {
+      if (stopBatch) break;
+      const it = items[i];
+      const doneSoFar = results.filter((r) => r.status === 'confirmed').length;
+      const failedSoFar = results.filter((r) => r.status === 'rejected').length;
+      renderBurnBatchTicker(banner, {
+        total: items.length, done: doneSoFar, failed: failedSoFar, current: i + 1, inFlight: true, status: 'Vernichten …',
+      });
+      if (!it.signToken) {
+        results.push({ nftId: it.nftId, cardId: it.cardId, signToken: null, status: 'rejected', digest: null, error: 'no_token' });
+        await postBurnBatchResults(apiBase, batchId, results);
+        continue;
+      }
+      let lastErr = null;
+      let confirmed = false;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          if (typeof mintUnlockValid === 'function' && !mintUnlockValid()) {
+            if (typeof mintUnlockValid === 'function' && !mintUnlockValid()) {
+              await ensureMintUnlock(keys, unlockTtlSec, banner);
+            }
+          }
+          if (typeof mintUnlockValid === 'function' && !mintUnlockValid()) throw new Error(t('sc.noprf'));
+          const fresh = await fetchFreshBurnTx(apiBase, it.signToken);
+          const seedForSign = new Uint8Array(mintUnlock.seed);
+          const signatureB64 = await signIotaTransactionBytes(b64ToU8(fresh.txB64), seedForSign);
+          try { seedForSign.fill(0); } catch { /* ignore */ }
+          const result = await api('/api/wallet/tx/submit', { txBytesB64: fresh.txB64, signatureB64 });
+          results.push({
+            nftId: fresh.nftId || it.nftId,
+            cardId: fresh.cardId || it.cardId,
+            signToken: it.signToken,
+            status: 'confirmed',
+            digest: result.digest,
+          });
+          await postBurnBatchResults(apiBase, batchId, results);
+          if (mintUnlock) {
+            mintUnlock.expiresAt = Math.max(mintUnlock.expiresAt, Date.now() + 60_000);
+          }
+          confirmed = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          const msg = String(err && (err.message || err) || '');
+          if (BURN_AUTH_ABORT_RE.test(msg)) {
+            if (typeof clearMintUnlock === 'function') clearMintUnlock();
+            stopBatch = true;
+            break;
+          }
+          if (attempt < 3 && BURN_RETRYABLE_RE.test(msg)) {
+            const doneNow = results.filter((r) => r.status === 'confirmed').length;
+            const failedNow = results.filter((r) => r.status === 'rejected').length;
+            renderBurnBatchTicker(banner, {
+              total: items.length, done: doneNow, failed: failedNow, current: i + 1, inFlight: true,
+              status: 'Retry ' + attempt + '/3 · frische Gas-TX …',
+            });
+            await sleepWithBurnTicker(
+              banner,
+              { total: items.length, done: doneNow, failed: failedNow, current: i + 1, status: 'Retry' },
+              Math.max(batchGapMs, 5000),
+            );
+            continue;
+          }
+          break;
+        }
+      }
+      if (!confirmed) {
+        results.push({
+          nftId: it.nftId, cardId: it.cardId, signToken: it.signToken,
+          status: 'rejected', digest: null, error: String((lastErr && (lastErr.message || lastErr)) || 'burn_failed'),
+        });
+        await postBurnBatchResults(apiBase, batchId, results);
+        if (stopBatch) break;
+      }
+      if (i < items.length - 1 && !stopBatch) {
+        const doneNow = results.filter((r) => r.status === 'confirmed').length;
+        const failedNow = results.filter((r) => r.status === 'rejected').length;
+        await sleepWithBurnTicker(
+          banner,
+          { total: items.length, done: doneNow, failed: failedNow, current: i + 1, status: confirmed ? 'Pause' : 'Weiter' },
+          batchGapMs,
+        );
+      }
+    }
+
+    await postBurnBatchResults(apiBase, batchId, results);
+    try { sessionStorage.removeItem(BURN_BATCH_STORE); } catch { /* ignore */ }
+    const ok = results.filter((r) => r.status === 'confirmed').length;
+    const failedFinal = results.filter((r) => r.status === 'rejected').length;
+    toast(ok ? ('🔥 ' + ok + '/' + items.length + ' NFTs vernichtet') : 'Burn-Batch fehlgeschlagen');
+    if (typeof clearMintUnlock === 'function') clearMintUnlock();
+    renderBurnBatchTicker(banner, {
+      total: items.length, done: ok, failed: failedFinal, current: items.length,
+      status: ok ? 'Fertig.' : 'Batch fehlgeschlagen.',
+      showReturn: true,
+      onReturn: () => { burnBatchBusy = false; redirectBurnBatch(ok > 0 ? 'confirmed' : 'rejected', batchId); },
+    });
+  } catch (err) {
+    if (typeof clearMintUnlock === 'function') clearMintUnlock();
+    await postBurnBatchResults(apiBase, batchId, results);
+    try { sessionStorage.removeItem(BURN_BATCH_STORE); } catch { /* ignore */ }
+    toast(err.message || 'Burn-Batch fehlgeschlagen');
+    const okCatch = results.filter((r) => r.status === 'confirmed').length;
+    renderBurnBatchTicker(banner, {
+      total: items.length, done: okCatch, failed: Math.max(0, results.length - okCatch),
+      status: String(err.message || 'Burn-Batch fehlgeschlagen').slice(0, 120),
+      showReturn: true,
+      onReturn: () => { burnBatchBusy = false; redirectBurnBatch(okCatch > 0 ? 'confirmed' : 'rejected', batchId); },
+    });
+  }
+}
+
+function redirectBurnSign(status, digest, cardId, nftId) {
+  hideBurnTickerHost();
+  if (!burnSignReturnUrl) return;
+  try {
+    const url = new URL(burnSignReturnUrl, location.origin);
+    if (!/^https?:$/.test(url.protocol)) return;
+    url.searchParams.set('ob_burn', '1');
+    url.searchParams.set('ob_status', status);
+    if (digest) url.searchParams.set('ob_digest', digest);
+    if (cardId) url.searchParams.set('card_id', cardId);
+    if (nftId) url.searchParams.set('nft_id', nftId);
+    location.href = url.toString();
+  } catch { /* ignore */ }
+}
+
+function redirectBurnBatch(status, batchId) {
+  hideBurnTickerHost();
+  if (!burnSignReturnUrl) return;
+  try {
+    const url = new URL(burnSignReturnUrl, location.origin);
+    if (!/^https?:$/.test(url.protocol)) return;
+    url.searchParams.set('ob_burn_batch', '1');
+    url.searchParams.set('ob_status', status);
+    if (batchId) url.searchParams.set('batch', batchId);
+    location.href = url.toString();
+  } catch { /* ignore */ }
+}
+
+
+// ---------- Mintly Lab Gutschein-Entwertung (?void_sign=1) ----------
+// maybeHandleVoidSignRequest_v1
+const VOID_SIGN_STORE = 'mintly.void_sign.v1';
+let voidSignReturnUrl = null;
+
+(function persistVoidSignRequestEarly() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.get('void_sign') === '1') {
+      sessionStorage.setItem(VOID_SIGN_STORE, JSON.stringify({
+        returnUrl: params.get('return'),
+        token: params.get('token'),
+        api: params.get('api'),
+        cardId: params.get('card_id'),
+        nftId: params.get('nft_id'),
+      }));
+    }
+  } catch { /* ignore */ }
+})();
+
+function redirectVoidSign(status, digest, cardId, nftId) {
+  if (!voidSignReturnUrl) return;
+  try {
+    const url = new URL(voidSignReturnUrl, location.origin);
+    if (!/^https?:$/.test(url.protocol)) return;
+    url.searchParams.set('ob_void', '1');
+    url.searchParams.set('ob_status', status);
+    if (digest) url.searchParams.set('ob_digest', digest);
+    if (cardId) url.searchParams.set('card_id', cardId);
+    if (nftId) url.searchParams.set('nft_id', nftId);
+    location.href = url.toString();
+  } catch { /* ignore */ }
+}
+
+async function maybeHandleVoidSignRequest() {
+  const params = new URLSearchParams(location.search);
+  let stored = null;
+  try { stored = JSON.parse(sessionStorage.getItem(VOID_SIGN_STORE) || 'null'); } catch { stored = null; }
+  if (params.get('void_sign') !== '1' && !stored) return;
+  if (params.get('burn_sign') === '1' || params.get('mint_sign') === '1' || params.get('mint_batch') === '1' || params.get('burn_batch') === '1') return;
+  if (params.get('app_login') === '1' || params.get('pay')) return;
+
+  const requestedReturn = params.get('return') || stored?.returnUrl || null;
+  const token = params.get('token') || stored?.token || null;
+  const apiBase = (params.get('api') || stored?.api || '').replace(/\/+$/, '');
+  let cardId = params.get('card_id') || stored?.cardId || null;
+  let nftId = params.get('nft_id') || stored?.nftId || null;
+  history.replaceState({}, '', location.pathname);
+  try {
+    await assertTrustedApp(apiBase, requestedReturn);
+    voidSignReturnUrl = requestedReturn;
+  } catch (err) {
+    voidSignReturnUrl = null;
+    sessionStorage.removeItem(VOID_SIGN_STORE);
+    toast(err.message);
+    return;
+  }
+
+  let txB64 = null;
+  if (token && apiBase) {
+    try {
+      const res = await fetch(apiBase + '/vouchers/void/sign-payload/' + encodeURIComponent(token));
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      txB64 = data.txBytesFull || data.txBytes || null;
+      if (!cardId) cardId = data.cardId || null;
+      if (!nftId) nftId = data.nftId || null;
+    } catch (err) {
+      toast('Entwertungs-Payload nicht ladbar: ' + (err.message || err));
+      try { sessionStorage.removeItem(VOID_SIGN_STORE); } catch { /* ignore */ }
+      redirectVoidSign('rejected', null, cardId, nftId);
+      return;
+    }
+  }
+  if (!txB64 || !nftId) {
+    toast('Entwertungs-Anfrage unvollständig');
+    try { sessionStorage.removeItem(VOID_SIGN_STORE); } catch { /* ignore */ }
+    redirectVoidSign('rejected', null, cardId, nftId);
+    return;
+  }
+
+  const banner = typeof ensureBurnTickerHost === 'function' ? ensureBurnTickerHost() : null;
+  if (banner) {
+    banner.innerHTML = '🎫 Gutschein entwerten<br><span class="muted">Passkey bestätigen — der Kellner sieht das auf deinem Handy.</span>';
+    show(banner, true);
+  }
+  try {
+    if (typeof signProvidedTxWithUnlock !== 'function') throw new Error('Mint-Unlock-Patch fehlt');
+    const result = await signProvidedTxWithUnlock(txB64, banner || document.body, 300);
+    try { sessionStorage.removeItem(VOID_SIGN_STORE); } catch { /* ignore */ }
+    toast('Gutschein entwertet');
+    redirectVoidSign('confirmed', result.digest, cardId, nftId);
+  } catch (err) {
+    if (banner && typeof hideBurnTickerHost === 'function') hideBurnTickerHost();
+    try { sessionStorage.removeItem(VOID_SIGN_STORE); } catch { /* ignore */ }
+    toast(err.message || 'Entwertung fehlgeschlagen');
+    redirectVoidSign('rejected', null, cardId, nftId);
+  }
+}
+
 // ---------- In-Game-Zahlungsanfrage (?pay=<id>[&return=<url>]) ----------
 let payOrigin = null;
 let payReturnUrl = null;
@@ -1658,6 +2824,7 @@ async function maybeHandlePayRequest() {
     sessionStorage.setItem('ob_pay_request', pr.id);
     payOrigin = pr.origin;
     payRequestId = pr.id;
+    if (pr.network && pr.network !== state.network) await switchNetwork(pr.network);
     goto('send');
     $('#send-to').value = pr.to;
     $('#send-amount').value = fmtIota(pr.amountNanos).replace(',', '.');
@@ -1750,7 +2917,7 @@ function redirectBack(id, status, digest) {
   } catch { /* ungültige return-URL ignorieren */ }
 }
 
-﻿// ---------- ILF Ei-NFT-Mint (?ilf_mint=<orderId>&engine=&return=&ilf_mint_exp=&ilf_mint_attest=) ----------
+// ---------- ILF Ei-NFT-Mint (?ilf_mint=<orderId>&engine=&return=&ilf_mint_exp=&ilf_mint_attest=) ----------
 let ilfMintReturnUrl = null;
 let ilfMintOrderId = null;
 
@@ -1766,6 +2933,7 @@ function stashIlfMintFromUrl() {
       return: params.get('return'),
       exp: params.get('ilf_mint_exp'),
       attest: params.get('ilf_mint_attest'),
+      kind: params.get('ilf_mint_kind') === 'burn' ? 'burn' : 'mint',
     }),
   );
 }
@@ -1784,6 +2952,7 @@ async function runIlfMint() {
     throw new Error('ILF-Mint-Anfrage unvollständig — bitte im Spiel erneut „NFT minten“ starten.');
   }
   if (!state.address) throw new Error('Bitte zuerst in Orange Bar anmelden.');
+  await assertTrustedApp(pending.engine, pending.return);
   ilfMintOrderId = pending.orderId;
   ilfMintReturnUrl = pending.return;
   const msgEl = $('#send-msg');
@@ -1831,7 +3000,11 @@ async function maybeHandleIlfMint() {
   ilfMintOrderId = pending.orderId;
   goto('send');
   const banner = $('#pay-banner');
-  banner.innerHTML = `🥚 <strong>ILF Ei-NFT-Mint</strong><br />
+  banner.innerHTML = pending.kind === 'burn'
+    ? `🐣 <strong>ILF Ei-NFT verbrennen</strong><br />
+    <span class="muted small">Dein Ei ist geschlüpft und die Kreatur liegt als NFT in deiner Wallet. Das Ei-NFT wird jetzt verbrannt — bitte mit Passkey bestätigen.</span>
+    <button id="btn-ilf-mint-run" class="primary" style="margin-top:10px">Verbrennen mit Passkey bestätigen</button>`
+    : `🥚 <strong>ILF Ei-NFT-Mint</strong><br />
     <span class="muted small">On-Chain-Mint aus der Eierhöhle — bitte mit Passkey bestätigen.</span>
     <button id="btn-ilf-mint-run" class="primary" style="margin-top:10px">Mint mit Passkey bestätigen</button>`;
   show(banner, true);
@@ -1891,6 +3064,7 @@ async function runIlfOwnerSign() {
     throw new Error('ILF-Signatur-Anfrage unvollständig — bitte im Spiel erneut starten.');
   }
   if (!state.address) throw new Error('Bitte zuerst in Orange Bar anmelden.');
+  await assertTrustedApp(pending.engine, pending.return);
   ilfOwnerSignId = pending.signId;
   ilfOwnerSignReturnUrl = pending.return;
   const msgEl = $('#send-msg');
@@ -1914,7 +3088,7 @@ async function runIlfOwnerSign() {
     const row = keys.find((k) => k.credential_id === out.credentialId);
     if (!row) throw new Error(t('sc.nokey'));
     const seed = await unwrapSeed(row.wrapped, out.prf);
-    signatureB64 = await signIotaPersonalMessageBytes(b64ToU8(payload.message_b64), seed);
+    signatureB64 = await signPersonalMessage(b64ToU8(payload.message_b64), seed);
     seed.fill(0);
   } else {
     const result = await confirmAndSend(
@@ -1992,7 +3166,12 @@ function finishIlfOwnerSign(signatureB64) {
   } catch { /* ungültige return-URL ignorieren */ }
 }
 
-// ---------- ILF Shop-Wallet-Verknüpfung (?app_login=1&api=…&return=…) ----------
+// ---------- Anmeldung für eine andere App (?app_login=1&api=…&return=…) ----------
+// Gilt für jede freigegebene App (Life Forms, Mintly Lab, Event Bridge, …):
+// Der Button nennt die App, aus der man kommt, und führt angemeldet dorthin
+// zurück. Die internen Namen (ilf…) stammen aus der ersten Integration.
+// Hier läuft der Life-Forms-Link; Apps mit api=https://host/api nutzen
+// maybeShowAppLoginBanner() mit denselben Texten.
 // Der Abschluss-Button darf nicht in #pane-send entstehen: das Pane ist beim
 // Öffnen versteckt (display:none). iOS/WebKit liefert Taps auf so erzeugte
 // Buttons danach oft nicht aus, und location.href nach einem await wird in
@@ -2001,6 +3180,42 @@ function finishIlfOwnerSign(signatureB64) {
 const ILF_SHOP_LINK_KEY = 'ob_ilf_shop_link';
 let ilfShopRedirectPromise = null;
 let ilfLinkEpoch = 0;
+let ilfLinkStaleTimer = null;
+// Der Server bestätigt die Anmeldung für 120 s. Danach lehnt die App sie ab,
+// deshalb wird ein älterer Link nicht mehr benutzt, sondern neu geholt.
+const APP_RETURN_LINK_TTL_MS = 90_000;
+
+const KNOWN_APP_NAMES = {
+  'mintlylab.com': 'Mintly Lab',
+  'iotabridge.mintlylab.com': 'IOTA Event Bridge',
+  'iotabridge.assistentenplanung.de': 'IOTA Event Bridge',
+};
+
+function appReturnName(pending) {
+  try {
+    if (new URL(pending.api).pathname.startsWith('/api/shop/orange-bar/link/')) return 'IOTA Life Forms';
+    const host = new URL(pending.return).hostname.replace(/^www\./, '');
+    return KNOWN_APP_NAMES[host] || host || 'App';
+  } catch { return 'App'; }
+}
+
+function appReturnText(key, name = appReturnName(readIlfShopLinkPending())) {
+  const de = getLang() === 'de';
+  return {
+    title: de ? `Anmeldung für ${name}` : `Sign in to ${name}`,
+    hint: de
+      ? 'Nach der Passkey-Anmeldung geht es zurück zur App. Dort bist du angemeldet und kannst deine Wallet nutzen.'
+      : 'After signing in with your passkey you go back to the app, signed in and ready to use your wallet.',
+    go: de ? `Zurück zu ${name}` : `Back to ${name}`,
+    dismiss: de ? 'Nicht jetzt' : 'Not now',
+    signin: de ? 'Bitte zuerst mit deinem Passkey anmelden.' : 'Please sign in with your passkey first.',
+    busy: de ? 'Verbinde …' : 'Connecting …',
+    ready: de ? `Angemeldet. Tippe auf „Zurück zu ${name}“.` : `Signed in. Tap “Back to ${name}”.`,
+    timeout: de ? 'Zeitüberschreitung. Bitte noch einmal tippen.' : 'Timed out. Please tap again.',
+    failed: de ? 'Verbindung fehlgeschlagen.' : 'Connection failed.',
+    incomplete: de ? 'Anfrage unvollständig. Bitte in der App erneut starten.' : 'Incomplete request. Please start again in the app.',
+  }[key];
+}
 
 function writeIlfShopLinkPending(data) {
   const raw = JSON.stringify(data);
@@ -2012,8 +3227,8 @@ function clearIlfShopLinkPending() {
   sessionStorage.removeItem(ILF_SHOP_LINK_KEY);
   try { localStorage.removeItem(ILF_SHOP_LINK_KEY); } catch { /* privater Modus */ }
   ilfShopRedirectPromise = null;
+  clearTimeout(ilfLinkStaleTimer);
 }
-
 
 function isIlfShopLinkApi(apiUrl) {
   try {
@@ -2056,9 +3271,9 @@ function readIlfShopLinkPending() {
 async function fetchIlfShopRedirect() {
   const pending = readIlfShopLinkPending();
   if (!pending?.api || !pending.return) {
-    throw new Error('ILF-Verknüpfung unvollständig — bitte im Spiel erneut starten.');
+    throw new Error(appReturnText('incomplete'));
   }
-  if (!state.address) throw new Error('Bitte zuerst in Orange Bar anmelden.');
+  if (!state.address) throw new Error(appReturnText('signin'));
   const result = await api(
     '/api/ilf/shop-link/complete',
     { api: pending.api, return: pending.return },
@@ -2102,15 +3317,20 @@ function ensureIlfLinkBanner() {
 function renderIlfLinkBanner() {
   const banner = ensureIlfLinkBanner();
   show(banner, true);
-  banner.innerHTML = `🎮 <strong>ILF-Spiel verbinden</strong><br />
-    <span class="muted small">Nach dem Passkey-Login die Wallet mit dem Spiel verknüpfen (Shop / Eierhöhle).</span>
+  banner.innerHTML = `🔐 <strong id="ilf-link-title"></strong><br />
+    <span id="ilf-link-hint" class="muted small"></span>
     <p id="ilf-link-msg" class="msg" role="status"></p>
-    <button type="button" id="btn-ilf-shop-link" class="primary">Verbindung abschließen</button>
-    <button type="button" id="btn-ilf-shop-dismiss" class="secondary">Nicht jetzt</button>`;
-  banner.querySelector('#btn-ilf-shop-link').addEventListener('click', () => {
-    void onIlfShopLinkClick();
-  });
-  banner.querySelector('#btn-ilf-shop-dismiss').addEventListener('click', () => {
+    <button type="button" id="btn-ilf-shop-link" class="primary"></button>
+    <button type="button" id="btn-ilf-shop-dismiss" class="secondary"></button>`;
+  // Der App-Name kommt aus der URL: nur als Text einsetzen, nie als HTML.
+  banner.querySelector('#ilf-link-title').textContent = appReturnText('title');
+  banner.querySelector('#ilf-link-hint').textContent = appReturnText('hint');
+  const btn = banner.querySelector('#btn-ilf-shop-link');
+  btn.textContent = appReturnText('go');
+  btn.addEventListener('click', () => { void onIlfShopLinkClick(); });
+  const dismiss = banner.querySelector('#btn-ilf-shop-dismiss');
+  dismiss.textContent = appReturnText('dismiss');
+  dismiss.addEventListener('click', () => {
     ilfLinkEpoch += 1;
     clearIlfShopLinkPending();
     show(banner, false);
@@ -2118,83 +3338,88 @@ function renderIlfLinkBanner() {
 }
 
 function presentIlfReturnLink(url) {
-  const banner = ensureIlfLinkBanner();
-  show(banner, true);
-  let link = banner.querySelector('#ilf-link-go');
-  if (!link) {
-    link = document.createElement('a');
-    link.id = 'ilf-link-go';
-    link.className = 'ilf-link-go';
-    link.target = '_top';
-    link.textContent = 'Verbindung abschließen';
-    const btn = banner.querySelector('#btn-ilf-shop-link');
-    if (btn) btn.replaceWith(link);
-    else banner.appendChild(link);
-  }
+  const btn = $('#btn-ilf-shop-link');
+  if (!btn) return;
+  const link = document.createElement('a');
+  link.id = 'ilf-link-go';
+  link.className = 'ilf-link-go';
+  link.target = '_top';
+  link.textContent = appReturnText('go');
   link.href = url;
-  link.onclick = () => { clearIlfShopLinkPending(); };
-  setMsg($('#ilf-link-msg'), 'Tippe auf „Verbindung abschließen“, um zum Spiel zurückzukehren.', true);
+  btn.replaceWith(link);
+
+  const createdAt = Date.now();
+  const expire = () => {
+    if (!link.isConnected) return;
+    ilfShopRedirectPromise = null;
+    renderIlfLinkBanner();
+  };
+  clearTimeout(ilfLinkStaleTimer);
+  ilfLinkStaleTimer = setTimeout(expire, APP_RETURN_LINK_TTL_MS);
+  link.addEventListener('click', (event) => {
+    // Timer laufen im Hintergrund-Tab verspätet, daher hier noch einmal prüfen.
+    if (Date.now() - createdAt >= APP_RETURN_LINK_TTL_MS) {
+      event.preventDefault();
+      expire();
+      void onIlfShopLinkClick();
+      return;
+    }
+    clearIlfShopLinkPending();
+  });
+  setMsg($('#ilf-link-msg'), appReturnText('ready'), true);
 }
 
 function ilfLinkErrorText(err) {
-  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-    return 'Zeitüberschreitung — bitte erneut auf „Verbindung abschließen“ tippen.';
-  }
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return appReturnText('timeout');
   if (err?.name === 'NotAllowedError') return t('common.cancelled');
-  return err?.message || 'Verbindung fehlgeschlagen.';
+  return err?.message || appReturnText('failed');
 }
 
-async function onIlfShopLinkClick() {
+/** Holt den Rückkehr-Link und zeigt ihn an; null bei Fehler oder Abbruch. */
+async function prepareIlfReturnLink() {
   const btn = $('#btn-ilf-shop-link');
-  const msg = $('#ilf-link-msg');
-  if (!state.address) {
-    setMsg(msg, 'Bitte zuerst in Orange Bar anmelden.');
-    toast('Bitte zuerst anmelden');
-    return;
-  }
-  if (btn) btn.textContent = 'Verbinde …';
-  setMsg(msg, 'Verbindung wird hergestellt …', true);
-  buzz(12);
+  if (btn) btn.textContent = appReturnText('busy');
   const epoch = ilfLinkEpoch;
   try {
     const url = await loadIlfShopRedirect();
-    if (epoch !== ilfLinkEpoch) return;
+    if (epoch !== ilfLinkEpoch) return null;
     presentIlfReturnLink(url);
-    clearIlfShopLinkPending();
-    window.location.assign(url);
+    return url;
   } catch (err) {
-    if (btn) btn.textContent = 'Verbindung abschließen';
-    const text = ilfLinkErrorText(err);
-    setMsg(msg, text);
-    toast(text);
+    if (epoch !== ilfLinkEpoch) return null;
+    if (btn) btn.textContent = appReturnText('go');
+    setMsg($('#ilf-link-msg'), ilfLinkErrorText(err));
+    return null;
   }
+}
+
+async function onIlfShopLinkClick() {
+  if (!state.address) {
+    setMsg($('#ilf-link-msg'), appReturnText('signin'));
+    toast(appReturnText('signin'));
+    return;
+  }
+  buzz(12);
+  const url = await prepareIlfReturnLink();
+  if (!url) return;
+  clearIlfShopLinkPending();
+  window.location.assign(url);
 }
 
 async function maybeHandleIlfShopLink() {
   dropStaleNonIlfShopLink();
   stashAppLoginFromUrl();
   const pending = readIlfShopLinkPending();
-  if (!pending?.api || !isIlfShopLinkApi(pending.api)) {
+  if (!pending?.api) {
     $('#ilf-link-banner')?.classList.add('hidden');
     return;
   }
   renderIlfLinkBanner();
   if (!state.address) {
-    setMsg($('#ilf-link-msg'), 'Bitte anmelden, danach „Verbindung abschließen“.', true);
+    setMsg($('#ilf-link-msg'), appReturnText('signin'), true);
     return;
   }
-  const btn = $('#btn-ilf-shop-link');
-  if (btn) btn.textContent = 'Verbinde …';
-  setMsg($('#ilf-link-msg'), 'Verbindung wird vorbereitet …', true);
-  const epoch = ilfLinkEpoch;
-  try {
-    const url = await loadIlfShopRedirect();
-    if (epoch !== ilfLinkEpoch) return;
-    presentIlfReturnLink(url);
-  } catch (err) {
-    if (btn) btn.textContent = 'Verbindung abschließen';
-    setMsg($('#ilf-link-msg'), ilfLinkErrorText(err));
-  }
+  await prepareIlfReturnLink();
 }
 
 // ---------- ILF Marktplatz (?ilf_market=…) ----------
@@ -2302,6 +3527,61 @@ function loadAppLoginCfg() {
 function clearAppLoginCfg() {
   appLoginCfg = null;
   sessionStorage.removeItem('ob_app_login');
+  setAppLoginFocusMode(false);
+}
+
+// mintly_app_login_focus_v4: Guthaben und Aktivität sind während der App-Anmeldung verdeckt.
+function setAppLoginFocusMode(active) {
+  const home = $('#pane-home');
+  const banner = $('#app-login-banner');
+  if (home) {
+    home.querySelectorAll('.balance-hero, .quick-row, .card.glass').forEach((el) => {
+      el.classList.toggle('hidden', !!active);
+    });
+    home.classList.toggle('app-login-focus', !!active);
+  }
+  if (!banner) return;
+  if (active) {
+    if (banner.parentElement !== document.body) {
+      banner.__obHomeParent = banner.parentElement;
+      banner.__obHomeNext = banner.nextSibling;
+      document.body.appendChild(banner);
+    }
+    banner.classList.remove('hidden');
+    banner.style.position = 'fixed';
+    banner.style.left = '0';
+    banner.style.right = '0';
+    banner.style.top = 'max(52px, env(safe-area-inset-top))';
+    banner.style.bottom = 'calc(var(--nav-h, 64px) + env(safe-area-inset-bottom, 0px))';
+    banner.style.zIndex = '9000';
+    banner.style.overflow = 'auto';
+    banner.style.webkitOverflowScrolling = 'touch';
+    banner.style.margin = '0';
+    banner.style.maxWidth = 'none';
+    banner.style.width = '100%';
+    banner.style.boxSizing = 'border-box';
+    banner.style.borderRadius = '0';
+    banner.style.border = 'none';
+    banner.style.background = 'var(--bg)';
+    banner.style.padding = '20px 16px 28px';
+    banner.style.color = 'var(--text)';
+  } else {
+    banner.style.cssText = '';
+    if (banner.__obHomeParent) {
+      banner.__obHomeParent.insertBefore(banner, banner.__obHomeNext || null);
+      banner.__obHomeParent = null;
+      banner.__obHomeNext = null;
+    }
+  }
+}
+
+function appLoginPrivacyHtml(mode) {
+  const keys = mode === 'payout'
+    ? ['app.loginprivacypayout']
+    : ['app.loginprivacyWhat', 'app.loginprivacyWhere', 'app.loginprivacyServer', 'app.loginprivacyProviders'];
+  return keys
+    .map((k) => `<p class="muted small" style="margin:0.5rem 0 0;line-height:1.45">${t(k)}</p>`)
+    .join('');
 }
 
 function maybeShowAppLoginBanner() {
@@ -2309,33 +3589,43 @@ function maybeShowAppLoginBanner() {
   const banner = $('#app-login-banner');
   if (!cfg || !banner) return;
 
-  const appName = (() => {
-    try { return new URL(cfg.return).hostname.replace(/^www\./, ''); } catch { return 'App'; }
-  })();
+  const name = appReturnName(cfg);
   const title = cfg.mode === 'payout'
-    ? `${t('app.payout')} · ${appName}`
-    : `${t('app.login')} · ${appName}`;
+    ? `${t('app.payout')} · ${name}`
+    : appReturnText('title', name);
 
-  banner.innerHTML = `🔐 <strong>${escHtml(title)}</strong><br />
-    <span class="muted small">${t('app.loginhint')}</span>
-    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-      <button id="btn-app-login" class="primary">${t('app.loginconfirm')}</button>
+  banner.innerHTML = `🔐 <strong>${escHtml(title)}</strong>
+    ${appLoginPrivacyHtml(cfg.mode)}
+    <p class="muted small" style="margin:0.65rem 0 0;line-height:1.4">${t('app.loginhint')}</p>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      <button id="btn-app-login" class="primary">${escHtml(appReturnText('go', name))}</button>
       <button id="btn-app-login-cancel" class="secondary">${t('pay.reject')}</button>
     </div>
     <p id="app-login-msg" class="msg" role="status"></p>`;
   show(banner, true);
+  setAppLoginFocusMode(true);
   $('#ilf-link-banner')?.classList.add('hidden');
   banner.querySelector('#btn-app-login-cancel').addEventListener('click', () => {
     clearAppLoginCfg();
     show(banner, false);
   });
   banner.querySelector('#btn-app-login').addEventListener('click', () => void confirmAppLogin());
+  if (cfg.mode !== 'payout') void confirmAppLogin(true);
 }
 
-async function confirmAppLogin() {
+function isAppLoginPasskeyGestureError(err) {
+  const name = err && err.name;
+  const text = String((err && err.message) || err || '');
+  return name === 'NotAllowedError' || name === 'AbortError' ||
+    /not allowed|notallowed|gesture|user activation|the operation is insecure/i.test(text);
+}
+
+async function confirmAppLogin(fromAuto) {
   const cfg = loadAppLoginCfg();
   const msg = $('#app-login-msg');
-  if (!cfg) return;
+  const btn = $('#btn-app-login');
+  if (!cfg || btn?.disabled) return;
+  if (btn) btn.disabled = true;
   setMsg(msg, t('app.loginbusy'), true);
   try {
     const prep = await api('/api/auth/external/login/prepare', {
@@ -2348,6 +3638,8 @@ async function confirmAppLogin() {
       challengeId: prep.challengeId,
       response: assertion,
     });
+    // Abgebrochen, während der Passkey-Dialog offen war.
+    if (loadAppLoginCfg() !== cfg) return;
     clearAppLoginCfg();
     show($('#app-login-banner'), false);
     if (done.redirect) {
@@ -2357,6 +3649,12 @@ async function confirmAppLogin() {
     }
     setMsg(msg, 'Keine Rückleitung möglich.', false);
   } catch (err) {
+    if (btn) btn.disabled = false;
+    // Safari verlangt oft einen Tipp für den Passkey: Button anbieten statt Fehler.
+    if (fromAuto && isAppLoginPasskeyGestureError(err)) {
+      setMsg(msg, t('app.loginhint'), true);
+      return;
+    }
     setMsg(msg, err.message);
   }
 }
@@ -2838,7 +4136,7 @@ async function init() {
 
   const copyAddress = async () => {
     try {
-      await navigator.clipboard.writeText(state.address || '');
+      await copyText(state.address);
       toast(t('copied'));
       buzz();
     } catch { toast('—'); }
@@ -2859,6 +4157,7 @@ async function init() {
   maybeHandleIlfOwnerSign();
 
   try {
+    await ensureEmbedStorageAccess();
     const me = await api('/api/auth/me');
     if (me.user) {
       state.custodialMode = !!me.custodialMode;

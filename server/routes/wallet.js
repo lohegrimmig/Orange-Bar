@@ -415,7 +415,7 @@ const notSelfCustody = (res) => res.status(400).json({
 walletRouter.post('/tx/build', async (req, res) => {
   if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
   const { to, amountNanos, objectId, payRequestId } = req.body || {};
-  const network = userNetwork(req);
+  const network = paymentNetwork(req, payRequestId);
   let txMeta = null;
   let pr = null;
   if (payRequestId) {
@@ -492,7 +492,13 @@ walletRouter.post('/tx/submit', async (req, res) => {
     if (!binding.ok) return res.status(400).json({ error: binding.error, code: 'pay-request-mismatch' });
   }
   try {
-    const result = await submitSignedTransaction(userNetwork(req), txBytesB64, signatureB64);
+    let network = paymentNetwork(req, payRequestId);
+    if (req.body?.marketStage) {
+      const p = await marketPayload(req.body.engine, req.body.marketStage, getAddress(req.user.id));
+      if (p.tx_bytes_b64 !== txBytesB64) throw new Error('Transaktion stimmt nicht mit der geprüften Anfrage überein.');
+      network = p.chain.slice(5);
+    }
+    const result = await submitSignedTransaction(network, txBytesB64, signatureB64);
     if (binding) {
       consumePayRequestTx(binding.id);
       updatePayRequestStatus.run(

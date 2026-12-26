@@ -2,6 +2,7 @@
 // Deploy zusammen mit server/lib/mintlyShopLink.js aus Orange-Bar main.
 import { Router } from 'express';
 import { requireAuth } from '../session.js';
+import { config } from '../config.js';
 import { getAddress } from '../wallet.js';
 import { marketPayload } from '../ilf-marketplace.js';
 import {
@@ -21,6 +22,12 @@ ilfRouter.post('/shop-link/complete', requireAuth, async (req, res) => {
     }
 
     const link = resolveShopLink(api, returnUrl);
+    // Die Freigabeliste ist Pflicht: Ohne sie könnte eine fremde Seite eine
+    // Bestätigung holen und bei einer echten App einlösen.
+    const target = new URL(link.returnHref).origin;
+    if (!config.trustedAppOrigins.includes(target) || new URL(api).origin !== target) {
+      return res.status(400).json({ error: 'App-Origin nicht freigegeben.' });
+    }
     const address = getAddress(req.user.id);
     if (!address) {
       return res.status(409).json({ error: 'Keine Wallet-Adresse vorhanden.' });
