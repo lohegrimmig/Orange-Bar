@@ -1,5 +1,8 @@
 # Externe Apps mit Orange-Bar anbinden
 
+> 🎮 **Du willst die Wallet in deine App oder dein Spiel einbauen?** Nimm die einfache Anleitung
+> mit fertigem Code: `https://<ORANGE-BAR-HOST>/einbinden.html`. Hier stehen die technischen Einzelheiten.
+
 Orange-Bar kann als **Passkey-Wallet** für Drittanbieter-Apps dienen. Die App leitet den Nutzer zur Wallet weiter; nach **Passkey-Login** und **expliziter Bestätigung** im Banner kehrt der Nutzer mit signierten Query-Parametern zur App zurück.
 
 ## 0. Fremde Spiele: Login mit eigenem Projekt (ohne Server-Eintrag)

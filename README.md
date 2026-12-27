@@ -4,6 +4,16 @@
 
 *(Deutsche Version: [README.de.md](README.de.md) · The UI starts in English and ships in 16 languages.)*
 
+## 🎮 Add the wallet to your app or game
+
+**For everyone who wants Orange-Bar in their app or game.** Adding it is free, and the wallet operator does not have to configure anything.
+
+1. **Create a project:** in the wallet under **More** → “Create new project”, and enter your game's web address there.
+2. **Copy the code:** tap **“Code to embed”** on your project. Your project ID is already filled in.
+3. **Paste it** into your game's page and server. Done: players can sign in and pay with IOTA.
+
+👉 **Every wallet has the simple guide with ready-made code at `/einbinden.html`.** Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
+
 ## Security – current release **v1.2.5** (December 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.

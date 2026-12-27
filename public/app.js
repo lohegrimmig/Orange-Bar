@@ -1562,6 +1562,7 @@ function renderProject(p) {
       <code class="p-station" title="Zum Aufladen hierhin IOTA senden"></code></div>
     <div class="p-row"><span class="muted small" data-i18n="bk.balance">Station-Guthaben</span>
       <strong class="p-balance"></strong></div>
+    <a class="guide-link p-code"><span class="guide-icon" aria-hidden="true">🎮</span><strong data-i18n="bk.code">Code zum Einbinden</strong></a>
     <div class="field"><label data-i18n="bk.network">Netzwerk</label>
       <select class="select p-network"></select></div>
     <div class="field"><label data-i18n="bk.gasper">Gas pro Bezug (IOTA)</label>
@@ -1593,6 +1594,7 @@ function renderProject(p) {
   el.querySelector('.p-name').textContent = p.name;
   el.querySelector('.p-net').textContent = p.network;
   el.querySelector('.p-id').textContent = p.id;
+  el.querySelector('.p-code').href = `/einbinden.html?project=${encodeURIComponent(p.id)}`;
   el.querySelector('.p-station').textContent = p.stationAddress;
   el.querySelector('.p-balance').textContent = '…';
   // Guthaben separat nachladen statt die ganze Liste darauf warten zu lassen.

@@ -99,15 +99,16 @@ const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 // ---------- Zwei fremde Apps: eine freigegeben, eine nicht ----------
 const LOGIN_SECRET = 'e2e-login-secret-'.padEnd(40, 'x');
 const OWNER_MESSAGE = 'ilf.action.sign.v1 e2e';
-async function startApp(page = '<!doctype html><title>App</title>') {
+async function startApp(html = '<!doctype html><title>App</title>') {
   const calls = [];
+  const app = { html, calls };
   const srv = createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname !== '/favicon.ico') calls.push(pathname);
     res.setHeader('Access-Control-Allow-Origin', '*');
     if (!pathname.startsWith('/api/')) {
       res.setHeader('Content-Type', 'text/html');
-      return res.end(page);
+      return res.end(app.html);
     }
     res.setHeader('Content-Type', 'application/json');
     if (pathname === '/api/auth/wallet/challenge') return res.end(JSON.stringify({ challenge: 'Login N1', nonce: 'N1' }));
@@ -121,7 +122,7 @@ async function startApp(page = '<!doctype html><title>App</title>') {
     return res.end('{}');
   });
   await new Promise((ok) => { srv.listen(0, 'localhost', ok); });
-  return { origin: `http://localhost:${srv.address().port}`, calls, close: () => srv.close() };
+  return Object.assign(app, { origin: `http://localhost:${srv.address().port}`, close: () => srv.close() });
 }
 const friendApp = await startApp();
 const evilApp = await startApp();
@@ -459,6 +460,11 @@ console.log('\n— Fremdes Spiel —');
   });
   const { page } = await newDevice(DEVICES.iphone);
   page.setDefaultTimeout(10000);
+  const strangerPay = [];
+  page.on('request', (r) => {
+    const m = /\/api\/pay\/request\/([0-9a-f-]{36})/.exec(r.url());
+    if (m) strangerPay.push(m);
+  });
   const startLogin = async () => {
     await page.goto(`${strangerGame.origin}/spiel?level=3`);
     await page.evaluate(([base, projectId]) => { new window.OrangeBar(base, { projectId }).login(); }, [BASE, project.id]);
@@ -514,6 +520,62 @@ console.log('\n— Fremdes Spiel —');
     await page.waitForTimeout(300);
     assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
   });
+  await check('Anleitung: kopierter Code meldet Spieler an und startet eine Zahlung', async () => {
+    const shop = '0x' + 'cd'.repeat(32);
+    await ios.page.goto('/');
+    await ios.page.waitForSelector('#view-wallet:not(.hidden)');
+    await ios.page.click('.nav-btn[data-goto="settings"]');
+    await ios.page.click(`a.p-code[href$="${project.id}"]`);
+    await ios.page.waitForSelector('[data-code="pay"] pre');
+    await ios.page.fill('#address', shop);
+    await shot(ios.page, 'iphone-12-einbinden');
+    const code = await ios.page.evaluate(() => Object.fromEntries(
+      [...document.querySelectorAll('[data-code]')].map((b) => [b.dataset.code, b.querySelector('pre').textContent])));
+    const overflow = await ios.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `Anleitung ${overflow}px zu breit`);
+    await ios.page.goto('/');
+
+    // Die Server-Teile laufen mit einem Mini-Express, die Seiten-Teile im Spiel.
+    const routes = {};
+    new Function('app', 'express', 'process', `${code.loginServer}\n${code.payServer}`)(
+      { post: (path, _json, fn) => { routes[path] = fn; } }, { json: () => null }, { env: { ORANGE_BAR_SECRET: secret } });
+    const call = async (path, body) => {
+      const out = { status: 200, session: {} };
+      await routes[path]({ body, session: out.session }, { sendStatus: (n) => { out.status = n; }, json: () => {} });
+      return out;
+    };
+    let login = null;
+    strangerGame.html = `<!doctype html>${code.base}${code.login}${code.pay}`;
+    await page.route(`${strangerGame.origin}/orange-login`, async (route) => {
+      login = await call('/orange-login', route.request().postDataJSON());
+      return route.fulfill({ status: login.status, body: '{}' });
+    });
+    await page.goto(`${strangerGame.origin}/laden`);
+    await page.click('#ob-login');
+    await page.click('#btn-app-login');
+    await page.waitForURL((u) => u.origin === strangerGame.origin);
+    for (let i = 0; i < 50 && !login; i++) await page.waitForTimeout(100);
+    const { address } = await (await page.context().request.get(`${BASE}/api/auth/me`)).json();
+    assert(login?.status === 200 && login.session.wallet === address, JSON.stringify(login));
+
+    await page.waitForSelector('#ob-buy');
+    await page.click('#ob-buy');
+    await page.waitForURL((u) => u.origin === BASE);
+    await page.waitForFunction((to) => document.querySelector('#send-to')?.value === to, shop);
+    const [, payId] = strangerPay.at(-1);
+    assert((await call('/orange-paid', { id: payId })).status === 402, 'unbezahlte Ware herausgegeben');
+    // Status wie nach einer echten Zahlung – ohne Netzwerk nur so prüfbar.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (...a) => {
+      const body = await (await realFetch(...a)).json();
+      return Response.json({ ...body, status: 'confirmed' });
+    };
+    try {
+      assert((await call('/orange-paid', { id: payId })).status === 200, 'bezahlte Ware verweigert');
+      assert((await call('/orange-paid', { id: payId })).status === 402, 'Zahlung zweimal eingelöst');
+    } finally { globalThis.fetch = realFetch; }
+  });
+
   await page.context().close();
   // Spätere Tests arbeiten mit dem ersten Projekt des Kontos.
   await ios.page.evaluate((id) => fetch(`/api/projects/${id}`, { method: 'DELETE' }), project.id);

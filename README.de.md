@@ -4,6 +4,16 @@
 
 *(English version: [README.md](README.md) · Die App-Oberfläche startet auf Englisch und gibt es in 16 Sprachen.)*
 
+## 🎮 Wallet in App oder Spiel einbinden
+
+**Für alle, die Orange-Bar in ihre App oder ihr Spiel einbauen wollen.** Der Einbau kostet nichts, und der Wallet-Betreiber muss nichts eintragen.
+
+1. **Projekt anlegen:** in der Wallet unter **Mehr** → „Neues Projekt erstellen“ und dort die Internetadresse deines Spiels eintragen.
+2. **Code kopieren:** beim Projekt auf **„Code zum Einbinden“** tippen. Deine Projekt-ID steht schon drin.
+3. **Einfügen:** in die Seite und auf den Server deines Spiels. Fertig: Spieler können sich anmelden und mit IOTA bezahlen.
+
+👉 **Die einfache Anleitung mit fertigem Code gibt es in jeder Wallet unter `/einbinden.html`.** Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
+
 ## Sicherheit – aktuelle Version **v1.2.5** (Dezember 2026)
 
 Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
