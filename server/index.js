@@ -8,14 +8,18 @@ import { sessionMiddleware } from './session.js';
 import { rateLimit } from './ratelimit.js';
 import { authRouter } from './routes/auth.js';
 import { externalRouter } from './routes/external.js';
+import { appLoginRouter } from './routes/app-login.js';
 import { walletRouter } from './routes/wallet.js';
 import { payRouter } from './routes/pay.js';
 import { agentRouter } from './routes/agent.js';
 import { twoFactorRouter } from './routes/twofactor.js';
 import { pushRouter } from './routes/push.js';
 import { projectsRouter } from './routes/projects.js';
+import { directoryRouter } from './routes/directory.js';
+import { recheckListings } from './directory.js';
 import { identityRouter, verifyRouter } from './routes/identity.js';
 import { facilitatorRouter } from './routes/facilitator.js';
+import { ilfRouter } from './routes/ilf.js';
 import { legalRouter } from './routes/legal.js';
 import { loadLegalConfig } from './legal.js';
 import { startBalanceWatcher } from './push.js';
@@ -36,7 +40,10 @@ app.disable('x-powered-by');
 const trustProxy = trustProxyFromEnv();
 app.set('trust proxy', trustProxy);
 app.use(proxyMisconfigWarning());
-app.use(securityHeaders());
+app.use(securityHeaders({
+  connectOrigins: config.trustedAppOrigins,
+  frameAncestors: config.frameAncestors,
+}));
 
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
@@ -82,14 +89,17 @@ app.use('/api/auth/login', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/auth/register', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/auth', authRouter);
 app.use('/api/auth/external', externalRouter);
+app.use('/api/app-login', appLoginRouter);
 app.use('/api/2fa', rateLimit({ windowMs: 60_000, max: 15 }), twoFactorRouter);
 app.use('/api/wallet', walletRouter);
 app.use('/api/push', pushRouter);
 app.use('/api/projects', projectsRouter);
+app.use('/api/directory', directoryRouter);
 app.use('/api/pay', payRouter);
 app.use('/api/agent', agentRouter);
 app.use('/api/identity', identityRouter);
 app.use('/api/verify', verifyRouter);
+app.use('/api/ilf', ilfRouter);
 app.use('/api/facilitator', facilitatorRouter);
 app.use(legalRouter);
 
@@ -114,12 +124,14 @@ app.get('/api/config', (_req, res) => {
     rpId: config.rpId,
     networks: config.iotaNetworks,
     barkeeperMode: config.barkeeperMode,
+    trustedApps: config.trustedAppOrigins,
   });
 });
 
 app.use(express.static(join(__dirname, '..', 'public')));
 
 setInterval(cleanupExpired, 60_000).unref();
+setInterval(() => void recheckListings(), 3_600_000).unref();
 
 // Guthaben-Beobachter für Eingang-Benachrichtigungen (deaktivierbar für Tests).
 if (process.env.ORANGE_DISABLE_WATCHER !== '1') {
@@ -166,6 +178,7 @@ app.listen(...listenArgs, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
   console.log(`[orange-bar] Server hört auf ${process.env.ORANGE_BIND_HOST || '*'}:${config.port}`);
+  console.log(`[orange-bar] Im Browser öffnen: ${config.origins[0]}`);
   console.log(`[orange-bar] Version ${config.version} | Wallet-Modus: ${config.walletMode}`);
   if (!legal.configured && !local) {
     console.warn('[orange-bar] ⚠️  Rechtstexte nicht konfiguriert (ORANGE_LEGAL_NAME, E-Mail, Adresse).');

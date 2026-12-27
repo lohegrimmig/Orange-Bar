@@ -13,7 +13,7 @@ Kleine, abhängigkeitsfreie Verifier für App-Backends, die den Orange-Bar-Login
 import { verifyOrangeBarLogin } from './verify.mjs';
 
 const r = verifyOrangeBarLogin(Object.fromEntries(url.searchParams), {
-  appOrigin: 'https://mintlylab.com',              // eigene Origin – muss ob_aud entsprechen
+  appOrigin: 'https://deineapp.com',              // eigene Origin – muss ob_aud entsprechen
   secretV2: process.env.ORANGE_BAR_LOGIN_SECRET_V2, // eigenes Secret dieser App
   secretV1: process.env.ORANGE_BAR_LOGIN_SECRET,    // nur während der Umstellung, danach weglassen
 });

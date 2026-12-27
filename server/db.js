@@ -336,6 +336,26 @@ const MIGRATIONS = [
     v TEXT NOT NULL
   );
   `,
+  // v16: App-Liste – Projekte tragen sich selbst ein (server/directory.js).
+  `
+  ALTER TABLE projects ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE IF NOT EXISTS project_listings (
+    project_id   TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    url          TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    verified_at  INTEGER NOT NULL,               -- 0 = vom Betreiber entfernt
+    checked_at   INTEGER NOT NULL,
+    hidden       INTEGER NOT NULL DEFAULT 0,     -- vom Admin ausgeblendet
+    created_at   INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS project_reports (
+    project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_pay_project ON pay_requests(project_id, status);
+  `,
 ];
 
 function migrate() {
@@ -469,6 +489,9 @@ export const updateProjectPolicy = db.prepare(`
     allowed_origins = @allowed_origins, enabled = @enabled, network = @network,
     age_policy = @age_policy
   WHERE id = @id AND barkeeper_id = @barkeeper_id`);
+export const countProjectLogin = db.prepare('UPDATE projects SET login_count = login_count + 1 WHERE id = ?');
+export const updateProjectSecret = db.prepare(
+  'UPDATE projects SET secret_hash = ? WHERE id = ? AND barkeeper_id = ?');
 export const deleteProject = db.prepare('DELETE FROM projects WHERE id = ? AND barkeeper_id = ?');
 
 // Grant-Zählung & -Protokoll (pending zählt mit → race-sicher).

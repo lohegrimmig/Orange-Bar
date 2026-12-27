@@ -88,6 +88,11 @@
         </p>
         <nav id="legal-footer-auth" class="legal-footer muted small center-text" aria-label="Rechtliches"></nav>
       </div>
+      <a class="guide-link" href="/einbinden.html">
+        <span class="guide-icon" aria-hidden="true">🎮</span>
+        <span><strong data-i18n="guide.title">Wallet in App oder Spiel einbinden</strong>
+          <span class="small muted" data-i18n="guide.sub">Einfache Anleitung mit fertigem Code</span></span>
+      </a>
       <!-- 2FA-Schritt beim Login -->
       <div id="totp-login" class="card glass hidden">
         <h2>Zwei-Faktor-Code</h2>
@@ -412,7 +417,13 @@
           <p id="ag-station-msg" class="msg" role="status"></p>
         </div>
 
-        <h2 class="settings-section" data-i18n="set.sectionBarkeeper">Barkeeper (dein Spiel/Projekt)</h2>
+        <h2 class="settings-section" data-i18n="set.sectionBarkeeper">In App oder Spiel einbinden</h2>
+
+        <a class="guide-link" href="/einbinden.html">
+          <span class="guide-icon" aria-hidden="true">🎮</span>
+          <span><strong data-i18n="guide.title">Wallet in App oder Spiel einbinden</strong>
+            <span class="small muted" data-i18n="guide.sub">Einfache Anleitung mit fertigem Code</span></span>
+        </a>
 
         <!-- Barkeeper: eigene Projekte & Gas Station -->
         <div id="bk-card" class="card glass admin hidden">
@@ -421,7 +432,7 @@
             Als Barkeeper betreibst du eine eigene Gas Station und legst fest, wie oft ein
             Nutzer daraus Gas beziehen darf.</p>
           <p class="muted small" data-i18n="bk.instanceHint">Projekt-ID und SDK-baseUrl gelten nur auf dieser Orange-Bar-Installation.</p>
-          <p class="muted small" data-i18n="bk.secretNote">Das Projekt-Secret wird nur einmal angezeigt. Die Einbindung im Spiel nutzt die Projekt-ID; optional kann das Secret später für serverseitige APIs genutzt werden.</p>
+          <p class="muted small" data-i18n="bk.secretNote">Das Projekt-Secret wird nur einmal angezeigt. Das Spiel nutzt die Projekt-ID; das Secret braucht der Server deines Spiels für den Login. Nie in die Spielseite einbauen.</p>
           <div id="project-list" class="project-list"></div>
           <button id="btn-new-project" class="secondary" data-i18n="bk.new">＋ Neues Projekt erstellen</button>
           <div id="new-project-form" class="totp-setup hidden">
@@ -435,7 +446,8 @@
             </div>
             <div class="field">
               <label for="np-origins" data-i18n="bk.origins">Erlaubte Herkünfte (eine pro Zeile, leer = alle)</label>
-              <textarea id="np-origins" rows="2" placeholder="https://mein-spiel.example"></textarea>
+              <textarea id="np-origins" rows="2" placeholder="https://deineapp.com"></textarea>
+              <p class="muted small" data-i18n="bk.loginOrigins">Für den Login muss die Adresse deines Spiels hier stehen.</p>
             </div>
             <button id="btn-create-project" class="primary" data-i18n="bk.create">Projekt anlegen</button>
           </div>
@@ -466,6 +478,19 @@
         <nav id="legal-footer-settings" class="legal-footer muted small center-text" aria-label="Rechtliches"></nav>
       </div>
 
+      <!-- App-Liste -->
+      <div id="pane-apps" class="pane hidden">
+        <h2 data-i18n="apps.title">Apps und Spiele</h2>
+        <p class="guide-note">🔐 <span data-i18n="apps.safe">Keine App bekommt eine Dauerfreigabe. Jede Zahlung aus deiner Wallet bestätigst du selbst mit deinem Passkey.</span></p>
+        <div id="apps-list"></div>
+        <a class="guide-link" href="/einbinden.html#liste">
+          <span class="guide-icon" aria-hidden="true">🎮</span>
+          <span><strong data-i18n="apps.add">Dein Spiel hier zeigen</strong>
+            <span class="small muted" data-i18n="apps.addSub">Wallet einbinden und selbst eintragen</span></span>
+        </a>
+        <p class="muted small" data-i18n="apps.note">Die Betreiber tragen sich selbst ein. Orange-Bar prüft nur, dass ihnen die Adresse gehört, nicht das Angebot.</p>
+      </div>
+
       <!-- Bottom-Navigation -->
       <nav class="bottomnav" aria-label="Hauptnavigation">
         <button data-goto="home" class="nav-btn active" aria-label="Start">
@@ -479,6 +504,9 @@
         </button>
         <button data-goto="nfts" class="nav-btn" aria-label="NFTs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L7 20"/></svg><span data-i18n="nav.nfts">NFTs</span>
+        </button>
+        <button data-goto="apps" class="nav-btn" aria-label="Apps">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span data-i18n="nav.apps">Apps</span>
         </button>
         <button data-goto="settings" class="nav-btn" aria-label="Mehr">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg><span data-i18n="nav.more">Mehr</span>

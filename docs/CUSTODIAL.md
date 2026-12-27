@@ -65,7 +65,7 @@ Die Übergangsfristen unter MiCA sind in der EU **abgelaufen** (Stand 2026). Unz
 | Senden / NFTs | Client signiert (PRF) | Server signiert nach Passkey |
 | Self-Custody-Toggle | Ausgeblendet (immer aktiv) | Optional aktivierbar |
 | Geräte ohne PRF | ❌ nicht unterstützt | ✅ funktioniert |
-| Extern-Login (Mintly) | HMAC-Attestation mit `ORANGE_MINTLY_LOGIN_SECRET` (Pflicht seit v1.2.4) | Ed25519-Signatur durch den Server |
+| Login bei externen Apps | HMAC-Attestation mit `ORANGE_MINTLY_LOGIN_SECRET` (Pflicht seit v1.2.4) | Ed25519-Signatur durch den Server |
 | Identity / DID (Phase 1–2) | ✅ (Public Key beim Setup) | ✅ |
 
 ### Umstieg Custodial → Self-Custody

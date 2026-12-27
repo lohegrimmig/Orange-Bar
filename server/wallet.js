@@ -144,7 +144,9 @@ export function displayFromObject(d) {
   const fields = d.content?.dataType === 'moveObject' && d.content.fields
     ? d.content.fields
     : {};
-  const name = fromDisplay.name || fields.name || fields.title || null;
+  const ilfName = (fields.creature_id && `ILF Creature · ${fields.creature_id}`)
+    || (fields.egg_id && `ILF Egg · ${fields.egg_id}`);
+  const name = fromDisplay.name || fields.name || fields.title || ilfName || null;
   const image_url = fromDisplay.image_url || fromDisplay.imageUrl
     || fields.image_url || fields.imageUrl || fields.url || null;
   const description = fromDisplay.description || fields.description || fields.rarity || null;
@@ -346,6 +348,28 @@ export async function submitSignedTransaction(network, txBytesB64, signatureB64)
     transactionBlock: fromBase64(txBytesB64),
     signature: signatureB64,
     options: { showEffects: true },
+  });
+  return waitForTxEffects(client, result.digest, result);
+}
+
+/** ILF: Personal-Message-Signatur mit dem custodial Wallet-Schlüssel. */
+export async function signOwnerPersonalMessage(userId, messageB64) {
+  const keypair = loadKeypair(userId);
+  if (!keypair) throw new Error('Kein Wallet für diesen Nutzer.');
+  const bytes = fromBase64(String(messageB64 || ''));
+  const { signature } = await keypair.signPersonalMessage(bytes);
+  return { signatureB64: signature };
+}
+
+/** ILF: vorbereitete Tx-Bytes mit dem custodial Wallet-Schlüssel ausführen. */
+export async function executePreparedTransaction(network, userId, txBytesB64) {
+  const keypair = loadKeypair(userId);
+  if (!keypair) throw new Error('Kein Wallet für diesen Nutzer.');
+  const client = getClient(network);
+  const result = await client.signAndExecuteTransaction({
+    signer: keypair,
+    transaction: fromBase64(txBytesB64),
+    options: { showEffects: true, showObjectChanges: true },
   });
   return waitForTxEffects(client, result.digest, result);
 }

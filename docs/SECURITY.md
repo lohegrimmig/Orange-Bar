@@ -1,8 +1,37 @@
 # Orange-Bar – Sicherheit
 
-Stand: **v1.2.5 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
+Stand: **v1.3.0 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
 und v1.2.5 behobenen Lücken, die **noch offenen** Punkte mit Anleitungen, Schritt-für-Schritt-
 Hilfen für Betreiber und eine Checkliste zusammen.
+
+---
+
+## Für Nutzer (v1.3.0)
+
+Orange-Bar ist eine **Passkey-Wallet**: Dein Gerät bestätigt Zahlungen und sensible Schritte mit
+Gesicht, Fingerabdruck oder PIN — der Server speichert im Standard-Modus **keinen** Klartext-Seed.
+
+**Was in der aktuellen Version für dich gilt:**
+
+- **Keine Phishing-Weiterleitung über Zahlungs-Links:** Wenn ein Spiel dich mit `?pay=…&return=…`
+  zur Wallet schickt, leitet die App nur an **geprüfte** Rückkehr-Adressen weiter, nicht an beliebige
+  fremde Seiten.
+- **Schutz vor Einbettungs-Angriffen:** Security-Header (u. a. Content-Security-Policy, kein
+  Framen der Wallet in fremden Seiten) erschweren Clickjacking auf Bestätigungsdialoge.
+- **Self-Custody nur mit Passkey:** Umstellung auf „nur du hast den Schlüssel“ erfordert eine
+  frische Passkey-Bestätigung; eine gestohlene Browser-Session allein reicht nicht.
+- **Zahlungen aus Spielen:** Eine Zahlungsanfrage wird nur erfüllt, wenn die Transaktion genau
+  zu dieser Anfrage passt (seit v1.2.4).
+- **Wallet-Adresse:** Beim Anlegen wird nachgewiesen, dass du die Adresse wirklich beherrschst
+  (seit v1.2.4).
+- **Optional 2FA:** TOTP-Codes gelten pro Zeitfenster nur einmal (Replay-Schutz, v1.2.5).
+
+Die **Versionsnummer** siehst du in der App unter **Mehr** (Fußzeile) und unter
+`GET /api/health` bzw. `GET /api/config` auf dem Server (`version`). Installierte PWAs laden
+Frontend-Updates nach einem Neustart der App (Service-Worker-Cache wird mit jeder Version
+erhöht).
+
+Technische Details und Betreiber-Checkliste: ab Abschnitt 1 unten. Ältere Releases: [README.de.md](../README.de.md).
 
 ---
 
@@ -27,10 +56,10 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 
 | # | Lücke | Auswirkung vorher | Fix |
 |---|---|---|---|
-| 1 | Wallet-Setup übernahm Adresse und Public Key ungeprüft vom Client | Fremde Adresse als eigene registrierbar → per App-Login (Mintly) als Opfer anmelden | Adresse wird aus dem Public Key abgeleitet; Signatur über Instanz, Nutzer und Adresse ist Pflicht (`server/proof.js`, `initSelfCustodyWallet`) |
+| 1 | Wallet-Setup übernahm Adresse und Public Key ungeprüft vom Client | Fremde Adresse als eigene registrierbar → per App-Login als Opfer anmelden | Adresse wird aus dem Public Key abgeleitet; Signatur über Instanz, Nutzer und Adresse ist Pflicht (`server/proof.js`, `initSelfCustodyWallet`) |
 | 2 | `/api/wallet/tx/submit` setzte jede Zahlungsanfrage per beliebiger Tx auf `confirmed` | Spiel liefert Ware ohne Bezahlung aus (auch für fremde Anfragen) | Tx-Bytes werden in `/tx/build` an Anfrage und Nutzer gebunden und vor der Ausführung geprüft (`server/pay-binding.js`); Endzustände sind unveränderlich; NFT-Transfers erfüllen keine Anfrage |
 | 3 | Facilitator prüfte nur „irgendwann genug an `payTo` gezahlt“ | Front-Running fremder Zahlungen, Wiederverwenden alter Zahlungen, „Verbrennen“ fremder Belege über das öffentliche `/settle` | Einmal-Nonce + Signatur des Tx-Absenders + Tx jünger als Nonce; Nonce und Digest atomar verbraucht (`server/facilitator.js`) – **Breaking Change**, siehe `docs/FACILITATOR.md` |
-| 4 | Mintly-HMAC fiel ohne eigenes Secret auf `ORANGE_MASTER_KEY` zurück | Master-Key mit Drittanbieter geteilt | Kein Fallback; Secret Pflicht, ≥ 32 Zeichen, ≠ Master-Key (`mintlyLoginSecretFromEnv`) |
+| 4 | App-HMAC fiel ohne eigenes Secret auf `ORANGE_MASTER_KEY` zurück | Master-Key mit Drittanbieter geteilt | Kein Fallback; Secret Pflicht, ≥ 32 Zeichen, ≠ Master-Key (`mintlyLoginSecretFromEnv`) |
 
 ### Behoben in v1.2.5
 
@@ -43,7 +72,7 @@ Alle Punkte sind mit Regressionstests in `tests/security-fixes.test.js` abgesich
 | Keine Security-Header | Kein CSP, HSTS oder Frame-Schutz; Clickjacking auf Bestätigungsdialoge möglich | `server/security-headers.js`: CSP mit `script-src 'self'` (kein Inline-JS, Demo-Skript ausgelagert), `frame-ancestors 'none'` + `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS über HTTPS (`ORANGE_HSTS`), `Cache-Control: no-store` für `/api`. Bewusst ohne COOP (Popup-Modus braucht `window.opener`) und CORP (SDK wird fremd eingebunden). Zusätzlich alle Fehlermeldungen und Server-Werte in `innerHTML` escaped. Tests: `tests/security-headers.test.js`; E2E prüft Header, blockiert ein Inline-Skript und sammelt CSP-Verstöße über den ganzen Lauf |
 | `/custody/enable` ohne frische Passkey-Bestätigung | Mit einer gestohlenen Session ließ sich ein unbrauchbarer Blob speichern und der Server-Schlüssel löschen → Guthaben verloren | Einmal-Ticket aus `/custody/export/verify` (Passkey-Bestätigung, 5 min, an Nutzer **und** Passkey gebunden); Blob-Format geprüft (60 Byte); App prüft vor dem Aktivieren, dass sich der Blob wieder öffnen lässt. Tests: `tests/custody-enable.test.js`, E2E |
 | Abhängigkeiten (`npm audit`: 3 Meldungen) | `proxy-addr` (kritisch: IP-Spoofing über IPv4-gemappte IPv6 – relevant, seit `trust proxy` aktiv ist), `body-parser` (DoS), `qs` (DoS) | `npm audit fix`; `qs` per `overrides` auf ≥ 6.16.3 (Express pinnt `~6.15`). Stand: 0 Meldungen |
-| `fetch` zur App-API ohne Timeout | Hängende App-API blockiert Login-Anfragen | `AbortSignal.timeout(10 s)` in `external.js`, `mintlyShopLink.js` und der ILF-Bridge |
+| `fetch` zur App-API ohne Timeout | Hängende App-API blockiert Login-Anfragen | `AbortSignal.timeout(10 s)` in `external.js`, `mintlyShopLink.js` und der Spiel-Bridge |
 | Login-Attest in der URL (`ob_attest`) | Attestation landete in Server-/Proxy-Logs der App und im Referer | Opt-in pro App: `ORANGE_APP_LOGIN_FRAGMENT` legt alle `ob_*`-Parameter ins Fragment (`#`), das der Browser nie an einen Server sendet; Verifier lesen Query und Fragment (`orangeBarParamsFromUrl`, `params_from_url`). **Wirksam erst pro App nach Umstellung** – siehe 3.1. Tests: `tests/app-login-v2.test.js` |
 | TOTP ohne Replay-Schutz; Setup-Secret im Klartext | Mitgelesener Code ca. 90 s mehrfach nutzbar; Secret lag während der Einrichtung unverschlüsselt in `challenges` | Jeder Zeitschritt wird genau einmal akzeptiert (atomar, `users.totp_last_step`, `server/totp-use.js`) – Login, Deaktivieren und Einrichtung; Setup-Secret verschlüsselt. Tests: `tests/hardening.test.js`, E2E (wiederverwendeter Code wird abgelehnt) |
 | Nutzernamen per Login-Optionen abfragbar | `404` bei unbekanntem Namen | Gleiche Antwortform mit deterministischem Platzhalter-Passkey (HMAC aus abgeleitetem Schlüssel); App zeigt einen Hinweis, der beide Ursachen nennt. Registrierung verrät Namen weiterhin zwangsläufig – siehe 3.2. Tests: `tests/hardening.test.js` |
@@ -91,26 +120,22 @@ wählen. Gegenmaßnahme ist das Rate-Limit (30/min pro IP bzw. /64). Wer das nic
 Nutzernamen nur als Anzeigename nutzen und Konten über den Passkey (discoverable credential,
 Login ohne Namen) identifizieren – das ist ein größerer Umbau der Anmeldung.
 
-### 3.3 ILF-Fork auf `wallet.mintlylab.com` (Hoch, betrieblich)
+### 3.3 Eine Wallet statt Spiel-Fork (betrieblich)
 
-Der Live-Server läuft mit einem **ILF-Fork** (eigene `public/app.js`, `server/routes/ilf.js`,
-gepflegt per `scripts/patch-*.py`). Server-Fixes aus `main` greifen dort nur, wenn die Dateien
-übernommen werden; **Client-Fixes greifen nur, wenn die Fork-`app.js` sie ebenfalls enthält.**
-Ohne Übernahme in den Fork bleiben insbesondere offen bzw. gehen kaputt:
+Die Funktionen des Spiel-Forks (Spiel-Verknüpfung, Ei-Mint/-Burn, Owner-Signatur, Marktplatz) und
+die App-Patches (Mint, Burn, Gutschein-Entwertung, Fokus-Ansicht beim App-Login) liegen jetzt
+in diesem Repository. Regeln für alle Anfragen anderer Apps:
 
-| Fix | Was die Fork-`app.js` braucht |
-|---|---|
-| Open Redirect (`?pay`/`?verify`) | `return` nicht selbst lesen, sondern `GET …/request/:id?return=…` und nur `returnUrl` aus der Antwort verwenden (`returnQuery`/`trustedReturnUrl` aus `public/app.js`) |
-| `/custody/enable` mit Ticket | `enableTicket` aus `/custody/export/verify` an `/custody/enable` durchreichen – sonst scheitert die Self-Custody-Aktivierung (sicher, aber kaputt) |
-| CSP `script-src 'self'` | keine Inline-Skripte/`on…=`-Handler in der Fork-`index.html` – sonst blockiert der Browser sie |
-| Escaping in `innerHTML` | Fehlermeldungen/Server-Werte mit `escHtml` |
-| Reject nur angemeldet | nichts, sofern Anfragen erst nach dem Login angezeigt werden |
-| Login-Hinweis ohne Namens-Abfrage | `login.noPasskey`-Meldung (optional, sonst nur generischer Abbruch-Text) |
+- Nur Origins aus `ORANGE_TRUSTED_APPS` und `ORANGE_ILF_ENGINE_ORIGINS` – auch in der CSP (`connect-src`).
+- Zurück geht es nur zur selben Origin, von der die Anfrage kam.
+- Transaktionen kommen nur von der freigegebenen App, nie aus dem Link selbst.
+- Der Seed für Sammel-Mints liegt nur im RAM der Seite. Nach dem Neuladen ist wieder ein Passkey nötig.
+- Einbetten per iframe ist aus und muss mit `ORANGE_FRAME_ANCESTORS` erlaubt werden.
 
-**Empfehlung (dauerhaft):** den Fork als Branch `ilf` in dieses Repository holen, `main`
-regelmäßig hineinmergen und per Git deployen. Dann entfallen die `patch-*.py`-Skripte, und
-`git reset --hard` im Deploy überschreibt keine Handänderungen mehr. Bis dahin: nach jedem
-Deploy prüfen, dass die Patches noch angewendet sind (die Skripte sind idempotent).
+**Vor dem ersten Deploy:** Live-Stand sichern und mit diesem Stand vergleichen. Solange die
+Deploys anderer Projekte (z. B. `deploy/sync_orange_bar_live.sh` und
+`deploy/patch-orange-bar-*.mjs`) noch in die Live-Wallet schreiben, können sie Dateien
+überschreiben.
 
 ### 3.4 Gemeinsamer Helper für die Passkey-Prüfung (Architektur)
 
@@ -135,7 +160,7 @@ gleichzeitig berührt.
 
 ### 4.1 Master-Key rotieren
 
-Nötig, wenn der Key jemals geteilt wurde (z. B. Mintly-Login vor v1.2.4 ohne eigenes Secret),
+Nötig, wenn der Key jemals geteilt wurde (z. B. App-Login vor v1.2.4 ohne eigenes Secret),
 in Backups ohne Verschlüsselung lag oder ein Mitarbeiter mit Zugriff gegangen ist.
 
 ```bash
@@ -162,11 +187,11 @@ empfohlen `DEPLOY_DB_PATH`, `DEPLOY_LOCAL_HEALTH_URL`.
 # Deploy-Key erzeugen (lokal), öffentlichen Teil auf dem Server in ~/.ssh/authorized_keys
 ssh-keygen -t ed25519 -N '' -C deploy@github -f deploy_key
 # Host-Key AUF DEM SERVER auslesen (nicht übers Netz – sonst wäre der Zweck verfehlt):
-ssh-keyscan -p 22 localhost 2>/dev/null | sed 's/^localhost/wallet.mintlylab.com/'   # → DEPLOY_KNOWN_HOSTS
+ssh-keyscan -p 22 localhost 2>/dev/null | sed 's/^localhost/wallet.deineapp.com/'   # → DEPLOY_KNOWN_HOSTS
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub       # Fingerabdruck zum Gegenprüfen
 ```
 
-Bei anderem SSH-Port lautet der Eintrag `[wallet.mintlylab.com]:2222 ssh-ed25519 …`. Der
+Bei anderem SSH-Port lautet der Eintrag `[wallet.deineapp.com]:2222 ssh-ed25519 …`. Der
 Deploy-User braucht `sudo systemctl restart orange-bar` ohne Passwort (sudoers-Eintrag nur
 für diesen Befehl).
 
@@ -187,11 +212,11 @@ startet der Server nicht mehr, statt still einen neuen zu erzeugen.
 
 - [ ] `ORANGE_MASTER_KEY` als Secret gesetzt, `data/master.key` entfernt, `ORANGE_REQUIRE_MASTER_KEY=1` (4.3)
 - [ ] Beim ersten Start nach v1.2.5: Log „Master-Key-Fingerabdruck gespeichert“
-- [ ] Master-Key rotiert, falls der Mintly-Login vor v1.2.4 ohne eigenes Secret lief (4.1)
+- [ ] Master-Key rotiert, falls der App-Login vor v1.2.4 ohne eigenes Secret lief (4.1)
 - [ ] `ORANGE_MINTLY_LOGIN_SECRET` gesetzt, falls externer App-Login genutzt wird (≥ 32 Zeichen, ≠ Master-Key, gleicher Wert bei der App)
 - [ ] Jede App mit eigenem Secret in `ORANGE_APP_LOGIN_SECRETS`, danach `ORANGE_APP_LOGIN_LEGACY=0` und `ORANGE_MINTLY_LOGIN_SECRET` entfernt
 - [ ] Apps auf Fragment-Modus umgestellt und in `ORANGE_APP_LOGIN_FRAGMENT` eingetragen (3.1)
-- [ ] ILF-Fork: Client-Fixes übernommen (3.3)
+- [ ] Live-Stand vor dem Umstieg gesichert, Deploys anderer Projekte schreiben nicht mehr in die Wallet (3.3)
 - [ ] Admins geprüft: `npm run admin -- list` (bestehende Flags aus der alten Erster-Nutzer-Regel bleiben erhalten); in `ORANGE_ADMIN_USERS` User-IDs statt Nutzernamen
 - [ ] Bestehende Wallets geprüft: `address` passt zum gespeicherten `public_key`
 - [ ] Spiele im Redirect-Modus haben ihre Origin im Projekt (oder in `ORANGE_TRUSTED_APPS`) eingetragen
@@ -215,4 +240,4 @@ npm run test:e2e:nc  # Browser-E2E, Non-Custodial-Modus (Wallet-Anlage mit Besit
 
 ---
 
-*English summary: v1.2.4 fixed four critical issues (unverified wallet addresses at setup, pay requests confirmable by any transaction, facilitator proofs not bound to the payer, master key used as shared HMAC secret). v1.2.5 adds per-app login secrets with audience binding, admin bootstrap without first-user rule, open-redirect protection, safe `trust proxy`, security headers (CSP etc.), a passkey ticket for enabling self-custody, TOTP replay protection, no username enumeration on login, auth for rejecting requests, master-key startup checks and a rotation script, a pinned SSH host key plus rollback in the deploy workflow, an opt-in fragment mode for login attestations and dependency updates (`npm audit` 0). Still open (section 3, with step-by-step guidance): switching each app to fragment mode, porting client fixes into the ILF fork running on wallet.mintlylab.com, a shared passkey-verification helper, and minor hardening (inline styles, shared rate-limit store).*
+*English summary: v1.2.4 fixed four critical issues (unverified wallet addresses at setup, pay requests confirmable by any transaction, facilitator proofs not bound to the payer, master key used as shared HMAC secret). v1.2.5 adds per-app login secrets with audience binding, admin bootstrap without first-user rule, open-redirect protection, safe `trust proxy`, security headers (CSP etc.), a passkey ticket for enabling self-custody, TOTP replay protection, no username enumeration on login, auth for rejecting requests, master-key startup checks and a rotation script, a pinned SSH host key plus rollback in the deploy workflow, an opt-in fragment mode for login attestations and dependency updates (`npm audit` 0). Still open (section 3, with step-by-step guidance): switching each app to fragment mode, porting client fixes into the game fork running on wallet.deineapp.com, a shared passkey-verification helper, and minor hardening (inline styles, shared rate-limit store).*

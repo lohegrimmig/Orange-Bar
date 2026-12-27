@@ -4,13 +4,56 @@
 
 *(English version: [README.md](README.md) · Die App-Oberfläche startet auf Englisch und gibt es in 16 Sprachen.)*
 
----
+## 🎮 Wallet in App oder Spiel einbinden
+
+**Für alle, die Orange-Bar in ihre App oder ihr Spiel einbauen wollen.** Der Einbau kostet nichts, und der Wallet-Betreiber muss nichts eintragen.
+
+1. **Projekt anlegen:** in der Wallet unter **Mehr** → „Neues Projekt erstellen“ und dort die Internetadresse deines Spiels eintragen.
+2. **Code kopieren:** beim Projekt auf **„Code zum Einbinden“** tippen. Deine Projekt-ID steht schon drin.
+3. **Einfügen:** in die Seite und auf den Server deines Spiels. Fertig: Spieler können sich anmelden und mit IOTA bezahlen.
+4. **Gefunden werden, wenn du willst:** Mit einem Häkchen beim Projekt erscheint dein Spiel im Reiter **„Apps“** der Wallet. Ohne Häkchen bleibt es geheim.
+
+👉 **Die einfache Anleitung mit fertigem Code steht unter [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** Betreibst du eine eigene Wallet, findest du sie dort unter `/einbinden.html`. Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
+
+## Sicherheit – aktuelle Version **v1.3.0** (Dezember 2026)
+
+Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
+deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
+
+| Thema | Was du davon hast |
+|--------|-------------------|
+| **Anmeldung** | WebAuthn/Passkey; optional Zwei-Faktor (TOTP) |
+| **Dein Geld (Standard)** | Non-Custodial: Schlüssel material bleibt beim Passkey; Server sieht nur verschlüsselte Daten |
+| **Spiele & Zahlungslinks** | Kein Weiterleiten auf beliebige Phishing-URLs bei `?pay`/`?verify` (v1.2.5) |
+| **Bestätigungsdialogs** | Schutz vor Einbetten/Fremd-Frames (Security-Header, v1.2.5) |
+| **Self-Custody** | Aktivierung nur nach Passkey-Bestätigung (v1.2.5) |
+| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (193 Unit-, 56 E2E-Checks pro Modus) |
+
+**Mehr in verständlicher Sprache:** [docs/SECURITY.md – Für Nutzer](docs/SECURITY.md#für-nutzer-v130) ·
+**Technik & Betrieb:** [docs/SECURITY.md](docs/SECURITY.md) gesamt.
+
+In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr** (und auf dem Server in `/api/health`).
 
 ---
 
 ---
 
 ---
+
+---
+
+## v1.3.0 (Dezember 2026) — Eine Wallet für alle Apps
+
+- **Zurück zur App:** Nach der Bestätigung führt ein Knopf „Zurück zu …“ angemeldet in die App, aus der man kam.
+- **Anmelden in fremden Spielen:** über ein eigenes Projekt, ohne Eintrag in der `.env` des Wallet-Betreibers.
+- **Einfache Anleitung zum Einbinden:** `/einbinden.html` mit fertigem Code zum Kopieren.
+- **Neuer Reiter „Apps“:** Betreiber zeigen ihr Spiel dort per Häkchen (Standard: geheim), Nutzer können Einträge melden, Admins sie ausblenden.
+
+### Upgrade-Hinweise für v1.3.0
+
+1. Mint-, Burn- und Signatur-Anfragen nimmt die Wallet nur noch von Apps in `ORANGE_TRUSTED_APPS` an. Eigene Apps dort vollständig eintragen.
+2. Die Datenbank wird beim ersten Start automatisch erweitert. Vorher ein Backup machen.
+3. Das Admin-Recht hat jetzt eine Wirkung: Es erlaubt, Einträge der App-Liste auszublenden. Prüfen mit `npm run admin -- list`.
 
 ## v1.2.5 (Dezember 2026) — Eigenes Login-Secret pro App, Admin-Bootstrap, kein Open Redirect, trust proxy, Security-Header, Härtung
 
@@ -20,21 +63,21 @@
 - Neu: `ORANGE_APP_LOGIN_LEGACY=0` schaltet v1 ab, sobald alle Apps umgestellt sind.
 - Beim Start loggt der Server, welche vertrauten Apps noch das gemeinsame Secret nutzen.
 - Referenz-Verifier für App-Backends (Node und Python, ohne Abhängigkeiten): [contrib/app-login-verify/](contrib/app-login-verify/).
-- ILF-Bridge (`contrib/ilf-mintly-bridge/ilf.js`) nutzt dieselbe Logik – zusammen mit dem Server deployen.
+- Spiel-Bridge (`contrib/ilf-mintly-bridge/ilf.js`) nutzt dieselbe Logik – zusammen mit dem Server deployen.
 - **Admin-Bootstrap:** Der erste registrierte Nutzer wird nicht mehr automatisch Admin. Admins gibt es nur noch per `npm run admin -- grant <nutzername|user-id>` auf dem Server (`list`, `revoke`) oder über `ORANGE_ADMIN_USERS`, am besten mit User-IDs. Der Status wird zur Laufzeit ausgewertet; ein Eintrag aus der Env zu entfernen entzieht die Rechte. Beim Start warnt der Server vor Nutzernamen in `ORANGE_ADMIN_USERS`, die noch nicht registriert sind – wer so einen Namen zuerst wählt, würde Admin. Bestehende Flags bleiben erhalten, prüfen mit `npm run admin -- list`. (Das Flag schaltet derzeit keine Server-Funktion frei; der Fix schließt eine latente Lücke, bevor neue Admin-Funktionen sie erben.)
 - **Kein Open Redirect mehr:** `?pay=…&return=…` und `?verify=…&return=…` nahmen jedes Ziel an – die Wallet-Domain ließ sich für Phishing-Weiterleitungen missbrauchen, bei bereits abgeschlossenen Anfragen sogar ohne Klick. Jetzt prüft der Server `return` (`GET /api/pay/request/:id?return=…` liefert `returnUrl` oder `returnRejected`), und die App leitet nur an diese geprüfte URL weiter. Erlaubt sind die eigenen Origins der Wallet, `ORANGE_TRUSTED_APPS` und die erlaubten Origins des Projekts der Anfrage. **Spiele im Redirect-Modus** ohne Projekt oder mit leerer Origin-Liste müssen ihre Origin dort eintragen, sonst bleibt der Nutzer in der Wallet (Popup-Modus unverändert). Service-Worker-Cache v18.
 - **Rate-Limit hinter dem Reverse-Proxy:** Express nutzt jetzt `trust proxy` mit sicherem Standard – `X-Forwarded-For` zählt nur, wenn der direkte Gegenüber lokal ist (loopback, privates Netz, Docker). nginx/Caddy auf demselben Host funktionieren damit ohne Konfiguration, und wer Node direkt erreicht, kann keine IP vortäuschen. Vorher teilten sich alle Nutzer hinter dem Proxy ein Rate-Limit, ein einzelner Bot konnte Login und Registrierung für alle blockieren. Anpassbar mit `ORANGE_TRUST_PROXY` (`0`, Anzahl Hops oder IP/CIDR-Liste); IPv6 wird pro /64 begrenzt; der Server warnt einmalig, wenn ein Proxy-Header ankommt, aber nicht ausgewertet wird. Neu: `ORANGE_BIND_HOST` (z. B. `127.0.0.1`), damit Node nur über den Proxy erreichbar ist.
 - **Security-Header:** CSP mit `script-src 'self'` (kein Inline-JS; das Demo-Skript liegt jetzt in `/demo/game.js`), `frame-ancestors 'none'` und `X-Frame-Options: DENY` gegen Clickjacking, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS über HTTPS (`ORANGE_HSTS`, Standard 180 Tage, `0` = aus) und `Cache-Control: no-store` für `/api`. Ohne COOP (Popup-Modus braucht `window.opener`) und ohne CORP (Spiele binden das SDK ein). Fehlermeldungen und Server-Werte in `innerHTML` werden jetzt zusätzlich escaped.
 - **Self-Custody-Aktivierung nur mit Passkey:** `/api/wallet/custody/enable` (löscht den Server-Schlüssel) verlangt ein Einmal-Ticket aus dem per Passkey bestätigten Seed-Export – an Nutzer und Passkey gebunden, 5 Minuten gültig. Eine gestohlene Session allein kann kein Wallet mehr unbrauchbar machen. Die App prüft außerdem vor dem unumkehrbaren Schritt, ob sich der verschlüsselte Seed wieder öffnen lässt.
 - **Abhängigkeiten:** `npm audit` 0 (vorher: `proxy-addr` kritisch – IP-Spoofing, das `trust proxy` betroffen hätte, `body-parser`- und `qs`-DoS); `qs` per `overrides` fixiert. Aufrufe der App-API brechen nach 10 s ab.
-- **Weitere Härtung:** TOTP-Codes gelten genau einmal (Replay-Schutz; auch das Setup-Secret liegt jetzt verschlüsselt). `/login/options` verrät nicht mehr, ob ein Nutzername existiert. Ablehnen von Zahlungs-/Verifizierungsanfragen nur mit Session. Der Master-Key wird in Produktion (`NODE_ENV=production` / `ORANGE_REQUIRE_MASTER_KEY=1`) und über bestehenden verschlüsselten Daten nie automatisch erzeugt; ein gespeicherter Fingerabdruck stoppt den Server bei falschem Key. Neu: `npm run rotate-master-key`. Deploy-Workflow: festgelegter SSH-Host-Key (`DEPLOY_KNOWN_HOSTS`, Pflicht), DB-Backup und automatischer Rollback. Opt-in `ORANGE_APP_LOGIN_FRAGMENT` liefert die Login-Parameter im URL-Fragment statt in der Query. Noch offen, mit Schritt-für-Schritt-Anleitung in [docs/SECURITY.md](docs/SECURITY.md): Apps auf Fragment-Modus umstellen, Client-Fixes in den ILF-Fork übernehmen, gemeinsamer Passkey-Helper.
+- **Weitere Härtung:** TOTP-Codes gelten genau einmal (Replay-Schutz; auch das Setup-Secret liegt jetzt verschlüsselt). `/login/options` verrät nicht mehr, ob ein Nutzername existiert. Ablehnen von Zahlungs-/Verifizierungsanfragen nur mit Session. Der Master-Key wird in Produktion (`NODE_ENV=production` / `ORANGE_REQUIRE_MASTER_KEY=1`) und über bestehenden verschlüsselten Daten nie automatisch erzeugt; ein gespeicherter Fingerabdruck stoppt den Server bei falschem Key. Neu: `npm run rotate-master-key`. Deploy-Workflow: festgelegter SSH-Host-Key (`DEPLOY_KNOWN_HOSTS`, Pflicht), DB-Backup und automatischer Rollback. Opt-in `ORANGE_APP_LOGIN_FRAGMENT` liefert die Login-Parameter im URL-Fragment statt in der Query. Noch offen, mit Schritt-für-Schritt-Anleitung in [docs/SECURITY.md](docs/SECURITY.md): Apps auf Fragment-Modus umstellen, Client-Fixes in den Spiel-Fork übernehmen, gemeinsamer Passkey-Helper.
 - Tests: 166 Unit-Tests (+12 in `tests/app-login-v2.test.js`, inkl. Gegenprobe mit dem Python-Verifier, +6 in `tests/admin-bootstrap.test.js`, +7 in `tests/return-url.test.js`, +7 in `tests/trust-proxy.test.js`, +4 in `tests/security-headers.test.js`, +6 in `tests/custody-enable.test.js`, +7 in `tests/hardening.test.js`, +6 in `tests/key-rotation.test.js`, +3 Fragment-Tests); E2E 39/39 in beiden Modi.
 
 **Umstellung, App für App (Reihenfolge wichtig):** 1. App prüft v2 mit ihrem neuen Secret und nimmt v1 vorerst weiter an; 2. `origin=secret` auf der Wallet eintragen; 3. testen, dann v1 in der App entfernen; 4. wenn alle Apps umgestellt sind: `ORANGE_APP_LOGIN_LEGACY=0` und das gemeinsame Secret löschen. Details: [docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md) (Abschnitt 4a).
 
 ### Upgrade-Hinweise für v1.2.5
 
-1. **ILF-Fork (wallet.mintlylab.com):** Server-Fixes greifen erst, wenn die Dateien übernommen sind; Client-Fixes (Open Redirect, Custody-Ticket, CSP-taugliches HTML) müssen zusätzlich in die Fork-`app.js` – sonst scheitert dort die Self-Custody-Aktivierung und der Open Redirect bleibt offen. Checkliste: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
+1. **Spiel-Fork (wallet.deineapp.com):** Die Fork-Funktionen und App-Patches sind jetzt in diesem Repository. Vor dem Umstieg Live-Stand sichern: [docs/SECURITY.md](docs/SECURITY.md) 3.3.
 2. **Master-Key:** Mit `NODE_ENV=production` startet der Server ohne `ORANGE_MASTER_KEY` *und* ohne `data/master.key` nicht mehr. Mit `data/master.key` startet er, warnt aber – Key in ein Secret verschieben (SECURITY.md 4.3). Der erste Start speichert einen Key-Fingerabdruck; ein falscher Key stoppt später den Start.
 3. **Deploy-Workflow:** braucht das neue Secret `DEPLOY_KNOWN_HOSTS` (SECURITY.md 4.2); empfohlen `DEPLOY_DB_PATH` für Backups.
 4. **Spiele im Redirect-Modus** brauchen ihre Origin in den erlaubten Origins des Projekts oder in `ORANGE_TRUSTED_APPS`.
@@ -48,10 +91,10 @@
 
 ### Sicherheit
 
-- **Wallet-Setup mit Besitznachweis:** `POST /api/wallet/setup` leitet die Adresse serverseitig aus dem Public Key ab und verlangt eine Signatur (`proofSignatureB64`) über Instanz, Nutzer und Adresse. Vorher ließ sich eine fremde Adresse registrieren und per App-Login (Mintly) als eigene bestätigen.
+- **Wallet-Setup mit Besitznachweis:** `POST /api/wallet/setup` leitet die Adresse serverseitig aus dem Public Key ab und verlangt eine Signatur (`proofSignatureB64`) über Instanz, Nutzer und Adresse. Vorher ließ sich eine fremde Adresse registrieren und per App-Login als eigene bestätigen.
 - **Zahlungsanfragen an die gebaute Tx gebunden:** `/api/wallet/tx/submit` ändert den Status einer Zahlungsanfrage nur, wenn die Tx-Bytes genau die sind, die `/tx/build` für diese Anfrage gebaut hat. Geprüft wird, bevor irgendetwas on-chain ausgeführt wird. Endzustände (`confirmed`, `rejected`, …) werden nie überschrieben, NFT-Transfers können keine Zahlungsanfrage erfüllen. Vorher setzte jede beliebige Tx mit `payRequestId` die Anfrage auf `confirmed`.
 - **Facilitator: Beweis an den Zahler gebunden (Breaking):** Einmal-Nonce in der 402-Antwort + Signatur des Tx-Absenders über Nonce und Digest + Tx jünger als die Nonce. Nonce und Digest werden gemeinsam und genau einmal verbraucht. Damit sind Front-Running, das Wiederverwenden alter Zahlungen und das „Verbrennen“ fremder Belege über `/settle` nicht mehr möglich. Neu: `POST /api/facilitator/nonce`, Header `X-Payment-Nonce`/`X-Payment-Signature`, `x402Nonce` bei `POST /api/agent/station/pay` (der Server signiert dann nur den Digest der gerade ausgeführten Zahlung). Das MCP-Tool `pay_for_resource` nutzt den neuen Ablauf automatisch. Siehe [docs/FACILITATOR.md](docs/FACILITATOR.md).
-- **Kein Fallback mehr auf `ORANGE_MASTER_KEY`** für das Mintly-Login-HMAC. `ORANGE_MINTLY_LOGIN_SECRET` ist Pflicht (≥ 32 Zeichen, ≠ Master-Key). Fehlt es, warnt der Server beim Start und der externe App-Login ist deaktiviert.
+- **Kein Fallback mehr auf `ORANGE_MASTER_KEY`** für das App-Login-HMAC. `ORANGE_MINTLY_LOGIN_SECRET` ist Pflicht (≥ 32 Zeichen, ≠ Master-Key). Fehlt es, warnt der Server beim Start und der externe App-Login ist deaktiviert.
 
 ### App & API
 
@@ -68,7 +111,7 @@
 
 ### Upgrade-Hinweise für Betreiber
 
-1. **`ORANGE_MINTLY_LOGIN_SECRET` setzen**, falls der Mintly-Login genutzt wird – auf **beiden** Seiten (Orange-Bar und App-Backend) denselben Wert, z. B. `openssl rand -hex 32`. Sonst funktioniert der Login nach dem Update nicht mehr.
+1. **`ORANGE_MINTLY_LOGIN_SECRET` setzen**, falls der App-Login genutzt wird – auf **beiden** Seiten (Orange-Bar und App-Backend) denselben Wert, z. B. `openssl rand -hex 32`. Sonst funktioniert der Login nach dem Update nicht mehr.
 2. **Master-Key rotieren, falls das Secret bisher fehlte:** Dann hat die App das HMAC mit `ORANGE_MASTER_KEY` geprüft, d. h. der Master-Key ist der Gegenseite bekannt. Ein Rotations-Skript gibt es noch nicht – alle verschlüsselten Wallet-, Stations- und TOTP-Schlüssel müssen neu verschlüsselt werden.
 3. **Facilitator-Clients anpassen:** Clients, die nur `X-Payment-Digest` schicken, bekommen jetzt `402`. Eigene Merchants holen die Nonce per `paywall()` oder `POST /api/facilitator/nonce`.
 4. **Bestehende Wallets prüfen:** Wallets, deren `address` nicht zum gespeicherten `public_key` passt, könnten über die alte Lücke angelegt worden sein.
@@ -178,7 +221,7 @@ Ohne Station bleiben Agenten im sicheren **Propose-only**-Modus: sie legen Pay-R
 
 ## v1.0.5 (Juli 2026)
 
-- **Mintly-Login im Non-Custodial-Modus:** HMAC-Attestation (`ORANGE_MINTLY_LOGIN_SECRET`) statt Server-Signatur – wiederhergestellt (war auf dem Live-Server als lokaler Patch)
+- **App-Login im Non-Custodial-Modus:** HMAC-Attestation (`ORANGE_MINTLY_LOGIN_SECRET`) statt Server-Signatur – wiederhergestellt (war auf dem Live-Server als lokaler Patch)
 
 ## v1.0.4 (Juli 2026)
 
@@ -497,8 +540,8 @@ const res = await ob.checkReturn(); // { id, status, digest? } oder null
 ```js
 // Spiel leitet zur Orange-Bar (api + returnUrl in ORANGE_TRUSTED_APPS freischalten):
 ob.openWalletLogin({
-  api: 'https://spiel.example/api',
-  returnUrl: 'https://spiel.example/auth/done',
+  api: 'https://deineapp.com/api',
+  returnUrl: 'https://deineapp.com/auth/done',
   // mode: 'payout' — nur Adresse, ohne Login-Challenge
 });
 
@@ -513,28 +556,27 @@ if (auth) { /* serverseitig nonce + Signatur/Attest prüfen */ }
 
 ```bash
 npm install
-npm start          # nur zum lokalen Testen: http://localhost:8787
+npm start
 ```
 
-Dann **auf demselben Rechner** im Browser öffnen, Nutzernamen wählen,
+Dann **auf demselben Rechner** im Browser die Adresse öffnen, die nach dem Start im Terminal steht, Nutzernamen wählen,
 **„Konto mit Passkey erstellen“** – fertig. Beim Erstellen wird automatisch eine
 IOTA-Adresse (testnet) angelegt.
 
-> ⚠️ **`http://localhost:8787` ist NUR die lokale Entwicklungs-Adresse – nicht die
-> URL, unter der später echte Nutzer die App aufrufen.** Insbesondere:
-> - **Vom Handy aus funktioniert `localhost` nicht.**
-> - **Passkeys brauchen HTTPS mit einer echten Domain** (Ausnahme: nur `localhost`
->   am selben Gerät). Fürs Testen vom Handy einen Tunnel (Cloudflare Tunnel, ngrok,
+> ⚠️ **Diese Test-Adresse geht nur auf dem eigenen Rechner.** Echte Nutzer rufen die Wallet
+> unter deiner eigenen Adresse auf, zum Beispiel `https://wallet.deineapp.com`.
+> - **Vom Handy aus funktioniert die Test-Adresse nicht.**
+> - **Passkeys brauchen HTTPS mit einer echten Domain** (Ausnahme: der eigene Rechner). Fürs Testen vom Handy einen Tunnel (Cloudflare Tunnel, ngrok,
 >   Tailscale) nutzen und `ORANGE_RP_ID` + `ORANGE_ORIGINS` auf die Domain setzen.
 
 ## Produktiv betreiben
 
-> **Mintly (`wallet.mintlylab.com`):** Deploy läuft **manuell auf dem Server**, nicht automatisch mit GitHub-Push. Checkliste und Live-Prüfung: **[docs/DEPLOY_MINTLY.de.md](docs/DEPLOY_MINTLY.de.md)** · `.\scripts\verify-live-deploy.ps1` · **Externe Apps / Login:** **[docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md)**
+> **Eigener Server (z. B. `wallet.deineapp.com`):** Deploy läuft **manuell auf dem Server**, nicht automatisch mit GitHub-Push. Checkliste und Live-Prüfung: **[docs/DEPLOY.de.md](docs/DEPLOY.de.md)** · `.\scripts\verify-live-deploy.ps1` · **Externe Apps / Login:** **[docs/EXTERNAL_APP_LOGIN.md](docs/EXTERNAL_APP_LOGIN.md)**
 
 Orange-Bar ist ein **selbst zu hostender Dienst**. Für einen echten Einsatz:
 
-1. Server hinter **HTTPS auf einer eigenen Domain** deployen (z. B. `wallet.dein-spiel.tld`).
-2. `ORANGE_RP_ID=wallet.dein-spiel.tld`, `ORANGE_ORIGINS=https://wallet.dein-spiel.tld`
+1. Server hinter **HTTPS auf einer eigenen Domain** deployen (z. B. `wallet.deineapp.com`).
+2. `ORANGE_RP_ID=wallet.deineapp.com`, `ORANGE_ORIGINS=https://wallet.deineapp.com`
    und einen festen `ORANGE_MASTER_KEY` (`openssl rand -hex 32`) setzen – ohne den
    Master-Key als Secret sind die (custodial) Wallet-Schlüssel nicht sicher.
 3. Für **Mainnet**: die Gas Station(s) der Barkeeper-Projekte mit echten IOTA
@@ -596,8 +638,8 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 | Variable | Bedeutung | Standard |
 |---|---|---|
 | `PORT` | Server-Port | `8787` |
-| `ORANGE_RP_ID` | WebAuthn-Domain (ohne Protokoll) | `localhost` |
-| `ORANGE_ORIGINS` | Erlaubte Browser-Origins (kommagetrennt) | `http://localhost:8787` |
+| `ORANGE_RP_ID` | WebAuthn-Domain (ohne Protokoll), z. B. `wallet.deineapp.com` | nur eigener Rechner |
+| `ORANGE_ORIGINS` | Erlaubte Browser-Origins (kommagetrennt), z. B. `https://wallet.deineapp.com` | nur eigener Rechner |
 | `ORANGE_IOTA_NETWORK` | Standard-Netzwerk für neue Nutzer | `testnet` |
 | `ORANGE_IOTA_RPC_TESTNET/DEVNET/MAINNET` | Eigene RPC-Endpunkte je Netzwerk (optional) | – |
 | `ORANGE_MASTER_KEY` | 32-Byte-Hex-Key für die Wallet-/2FA-Verschlüsselung (**Pflicht in Produktion**, `openssl rand -hex 32`) | wird in `data/master.key` erzeugt |
@@ -625,6 +667,8 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 | `GET /api/wallet/custody` · `POST …/custody/export/*` · `…/custody/enable` · `…/custody/enroll` | Self-Custody: Status, Seed-Export, aktivieren, Gerät hinterlegen |
 | `POST /api/wallet/tx/build` · `/tx/submit` | Self-Custody: Tx-Bytes bauen · clientseitig signierte Tx ausführen |
 | `GET/POST /api/projects` · `PATCH/DELETE /api/projects/:id` | Barkeeper-Projekte verwalten |
+| `POST /api/projects/:id/secret` · `POST /api/app-login/token` | Neues Projekt-Secret · Login-Code einlösen (fremde Spiele, docs/EXTERNAL_APP_LOGIN.md 0) |
+| `GET /api/directory` · `POST /api/directory/:id/report` · `/:id/hide` · `GET/POST/DELETE /api/projects/:id/listing` | App-Liste lesen · melden · ausblenden (Admin) · eigener Eintrag |
 | `POST /api/projects/claim-gas` | Gas aus der Projekt-Station beziehen (an Zahlungsanfrage gebunden) |
 | `GET /api/projects/:id/grants` · `/:id/public` | Bezugs-Protokoll · öffentliche Projekt-Infos |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-Game-Zahlungsanfragen (CORS-offen, optional projektgebunden) |
@@ -697,7 +741,7 @@ Guthaben“ – das ist das erwartete Ergebnis.
 - [x] **v1.2.0:** Facilitator (nicht-custodial, x402-artig) – Zahlungsempfänger für Agenten, docs/FACILITATOR.md
 - [x] **v1.1.1:** Race Condition beim Tageslimit behoben + Idempotency-Key bei Agent-Stations-Zahlungen
 - [x] **v1.1.0:** KI-Agenten (Tokens, Policies, PWA, Agent-Station, MCP) – docs/AGENT_ARCHITECTURE.md
-- [x] **v1.0.5:** Mintly Non-Custodial-Login per HMAC-Attestation
+- [x] **v1.0.5:** Non-Custodial-Login für externe Apps per HMAC-Attestation
 - [x] **v1.0.4:** Pay-Confirm mit Digest für In-Game-Freischaltung (Pack öffnen)
 - [x] **v1.0.3:** Fix Pay-Request-Bestätigung nach In-Game-Zahlung (SDK checkReturn + Chain-Status)
 - [x] **v1.0.2:** PRF-Gerätecheck im Login (grüner Haken / Alternativen-Hinweis)
@@ -718,4 +762,4 @@ Guthaben“ – das ist das erwartete Ergebnis.
 - [x] **KI-Agenten Phase 2:** WebAuthn-Mint, PWA-UI, Tageslimit / Netzwerk / Projekt
 - [x] **KI-Agenten Phase 3:** Agent-Station (Hot-Wallet-Float, `station_spend`)
 - [x] **KI-Agenten Phase 4:** Facilitator (nicht-custodial, x402-artig: verify/settle, Merchant-Paywall-Middleware, MCP-Tool `pay_for_resource`) – [docs/FACILITATOR.md](docs/FACILITATOR.md)
-- [ ] Anbindung an die *IOTA Life Forms*-NFTs (Kreaturen direkt in Orange-Bar)
+- [ ] Anbindung von Spiel-NFTs (Kreaturen direkt in Orange-Bar)

@@ -51,6 +51,7 @@ payRouter.get('/request/:id', (req, res) => {
     amountNanos: pr.amount,
     memo: pr.memo,
     projectId: pr.project_id || null,
+    network: pr.project_id ? getProject.get(pr.project_id)?.network : null,
     status: expired ? 'expired' : pr.status,
     txDigest: pr.tx_digest,
     // ?return=… wird hier geprüft; die App leitet nur an returnUrl weiter.

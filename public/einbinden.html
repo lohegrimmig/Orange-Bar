@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0b09" />
+  <title>Orange-Bar · App oder Spiel einbinden</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="guide">
+  <div class="bg-mesh" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-bar"></span> Orange-Bar</a>
+    <button id="lang" class="net-pill" type="button"></button>
+  </header>
+
+  <main>
+    <h1 data-de="Wallet in App oder Spiel einbinden" data-en="Add the wallet to your app or game"></h1>
+    <p class="muted" data-de="Deine Spieler melden sich mit Gesicht oder Fingerabdruck an und bezahlen mit IOTA. Der Einbau kostet nichts."
+       data-en="Your players sign in with face or fingerprint and pay with IOTA. Adding it is free."></p>
+
+    <section class="card glass">
+      <h2><span class="step">1</span> <span data-de="Projekt anlegen" data-en="Create a project"></span></h2>
+      <ol>
+        <li data-de="Wallet öffnen und anmelden." data-en="Open the wallet and sign in."></li>
+        <li data-de="Unten auf „Mehr“ tippen, dann „Neues Projekt erstellen“." data-en="Tap “More” at the bottom, then “Create new project”."></li>
+        <li data-de="Bei „Erlaubte Herkünfte“ die Internetadresse deines Spiels eintragen, zum Beispiel https://deineapp.com" data-en="Under “Allowed origins” enter your game’s web address, for example https://yourapp.com"></li>
+        <li data-de="Projekt-ID und Secret aufschreiben. Das Secret ist wie ein Passwort." data-en="Write down the project ID and the secret. The secret is like a password."></li>
+      </ol>
+      <a class="guide-btn" href="/" data-de="Wallet öffnen" data-en="Open wallet"></a>
+      <div class="field">
+        <label for="project" data-de="Projekt-ID hier einfügen, dann passt der Code unten" data-en="Paste your project ID here to complete the code below"></label>
+        <input id="project" placeholder="proj_…" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      </div>
+    </section>
+
+    <section class="card glass">
+      <h2><span class="step">2</span> <span data-de="Wallet in deine Seite einfügen" data-en="Add the wallet to your page"></span></h2>
+      <p data-de="Diesen Code einmal in die Seite deines Spiels kopieren." data-en="Copy this code into your game’s page once."></p>
+      <div class="code" data-code="base"></div>
+    </section>
+
+    <h2 class="guide-pick" data-de="Was soll dein Spiel können?" data-en="What should your game do?"></h2>
+
+    <section class="card glass">
+      <h2><span class="step">3a</span> <span data-de="Spieler anmelden" data-en="Sign players in"></span></h2>
+      <p data-de="In die Seite deines Spiels, unter den Code aus Schritt 2:" data-en="In your game’s page, below the code from step 2:"></p>
+      <div class="code" data-code="login"></div>
+      <p data-de="Auf den Server deines Spiels (Node.js mit Express). Er erfährt so die geprüfte Wallet-Adresse des Spielers:"
+         data-en="On your game’s server (Node.js with Express). It gets the player’s verified wallet address:"></p>
+      <div class="code" data-code="loginServer"></div>
+      <p class="guide-warn" data-de="⚠️ Das Secret gehört nur auf deinen Server, nie in die Seite des Spiels."
+         data-en="⚠️ The secret belongs on your server only, never in the game’s page."></p>
+    </section>
+
+    <section class="card glass">
+      <h2><span class="step">3b</span> <span data-de="Mit IOTA bezahlen lassen" data-en="Accept IOTA payments"></span></h2>
+      <div class="field">
+        <label for="address" data-de="Deine IOTA-Adresse, dort kommt das Geld an" data-en="Your IOTA address that receives the money"></label>
+        <input id="address" placeholder="0x…" autocomplete="off" autocapitalize="none" spellcheck="false" />
+      </div>
+      <p data-de="In die Seite deines Spiels, unter den Code aus Schritt 2:" data-en="In your game’s page, below the code from step 2:"></p>
+      <div class="code" data-code="pay"></div>
+      <p data-de="Auf den Server deines Spiels. Er prüft, ob wirklich bezahlt wurde:" data-en="On your game’s server. It checks that the payment really happened:"></p>
+      <div class="code" data-code="payServer"></div>
+      <p class="guide-warn" data-de="⚠️ Ware erst herausgeben, wenn dein Server die Zahlung geprüft hat." data-en="⚠️ Only hand out the item after your server has checked the payment."></p>
+    </section>
+
+    <section class="card glass" id="liste">
+      <h2><span class="step">4</span> <span data-de="Kostenlos Werbung machen" data-en="Get listed for free"></span></h2>
+      <p data-de="Erst wenn du willst: Dein Spiel kann im Reiter „Apps“ der Wallet erscheinen, sichtbar für alle Nutzer. Ohne Häkchen bleibt es geheim und du kannst in Ruhe entwickeln." data-en="Only when you want: your game can appear in the wallet’s “Apps” tab, visible to all users. Unticked it stays secret, so you can develop in peace."></p>
+      <ol>
+        <li data-de="Auf deiner Webseite die Textdatei /.well-known/orange-bar.txt anlegen. Inhalt: nur deine Projekt-ID." data-en="Create the text file /.well-known/orange-bar.txt on your website. Content: just your project ID."></li>
+        <li data-de="In der Wallet unter „Mehr“ beim Projekt das Häkchen „Öffentlich in der App-Liste zeigen“ setzen und auf „Prüfen und zeigen“ tippen." data-en="In the wallet under “More”, tick “Show publicly in the app list” on your project and tap “Check and show”."></li>
+      </ol>
+      <p data-de="Fertig, es erscheint sofort. Lass die Datei liegen, die Wallet prüft sie täglich." data-en="Done, it appears immediately. Keep the file in place; the wallet checks it daily."></p>
+    </section>
+
+    <section class="card glass">
+      <h2 data-de="Du programmierst nicht selbst?" data-en="Not a programmer?"></h2>
+      <p data-de="Kopiere die ganze Anleitung und schick sie deinem Entwickler oder füge sie in deine KI ein. Das Secret nicht mitschicken."
+         data-en="Copy the whole guide and send it to your developer or paste it into your AI tool. Do not include the secret."></p>
+      <button id="copy-all" class="primary" type="button" data-de="Ganze Anleitung kopieren" data-en="Copy whole guide"></button>
+    </section>
+
+    <section class="card glass">
+      <h2 data-de="Klappt nicht?" data-en="Not working?"></h2>
+      <ul>
+        <li data-de="„Nicht als erlaubte Herkunft eingetragen“: Die Adresse im Projekt muss genau stimmen, mit https:// und ohne Pfad dahinter."
+            data-en="“Not listed as allowed origin”: the address in your project must match exactly, with https:// and without a path."></li>
+        <li data-de="„Projekt-ID oder Secret falsch“: In der Wallet beim Projekt auf „Neues Secret“ tippen und auf dem Server eintragen."
+            data-en="“Wrong project ID or secret”: tap “New secret” on your project in the wallet and enter it on your server."></li>
+        <li data-de="Zum Ausprobieren im Projekt das Netzwerk „testnet“ wählen. Dort ist das Geld nur Spielgeld."
+            data-en="To try things out, choose the “testnet” network in your project. Its coins are play money."></li>
+      </ul>
+    </section>
+  </main>
+  <script type="module" src="/einbinden.js"></script>
+</body>
+</html>

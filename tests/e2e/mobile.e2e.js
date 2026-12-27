@@ -8,11 +8,15 @@
 // Hinweis: Die Emulation nutzt Chromium mit iPhone-/Android-Viewport & -UserAgent.
 // Echte Safari-/WebKit-Läufe brauchen einen Mac oder ein installiertes
 // Playwright-WebKit ("npx playwright install webkit").
+import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
+import { verifyPersonalMessageSignature } from '@iota/iota-sdk/verify';
 import { totpCode } from '../../server/totp.js';
 // Dieselben Übersetzungen wie die App verwenden statt harter Teiltexte –
 // robust gegen Sprachwechsel (App startet standardmäßig auf Englisch).
@@ -93,6 +97,40 @@ async function check(name, fn) {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
+// ---------- Zwei fremde Apps: eine freigegeben, eine nicht ----------
+const LOGIN_SECRET = 'e2e-login-secret-'.padEnd(40, 'x');
+const OWNER_MESSAGE = 'ilf.action.sign.v1 e2e';
+async function startApp(html = '<!doctype html><title>App</title>') {
+  const calls = [];
+  const app = { html, calls };
+  const srv = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://x');
+    if (pathname !== '/favicon.ico') calls.push(pathname);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (pathname === '/.well-known/orange-bar.txt') return res.end(app.proof || '');
+    if (!pathname.startsWith('/api/')) {
+      res.setHeader('Content-Type', 'text/html');
+      return res.end(app.html);
+    }
+    res.setHeader('Content-Type', 'application/json');
+    if (pathname === '/api/auth/wallet/challenge') return res.end(JSON.stringify({ challenge: 'Login N1', nonce: 'N1' }));
+    if (pathname.startsWith('/api/mints/sign-payload/')) {
+      return res.end(JSON.stringify({ txBytesFull: Buffer.from('tx von der App').toString('base64'), cardId: 'c1' }));
+    }
+    if (pathname.startsWith('/api/shop/orange-bar/owner-sign/')) {
+      return res.end(JSON.stringify({ message_b64: Buffer.from(OWNER_MESSAGE).toString('base64') }));
+    }
+    res.statusCode = 404;
+    return res.end('{}');
+  });
+  await new Promise((ok) => { srv.listen(0, 'localhost', ok); });
+  return Object.assign(app, { origin: `http://localhost:${srv.address().port}`, close: () => srv.close() });
+}
+const friendApp = await startApp();
+const evilApp = await startApp();
+// Fremdes Spiel: nutzt nur SDK + eigenes Projekt, steht in keiner Server-Einstellung.
+const strangerGame = await startApp(`<!doctype html><title>Spiel</title><script src="${BASE}/sdk/orange-bar-sdk.js"></script>`);
+
 // ---------- Server starten ----------
 const dataDir = mkdtempSync(join(tmpdir(), 'ob-e2e-'));
 const server = spawn(process.execPath, ['server/index.js'], {
@@ -103,6 +141,8 @@ const server = spawn(process.execPath, ['server/index.js'], {
     ORANGE_MASTER_KEY: 'ab'.repeat(32),
     ORANGE_ORIGINS: BASE,
     ORANGE_RP_ID: 'localhost',
+    ORANGE_TRUSTED_APPS: `http://localhost:5173,${friendApp.origin}`,
+    ORANGE_MINTLY_LOGIN_SECRET: LOGIN_SECRET,
     ORANGE_DISABLE_WATCHER: '1', // Balance-Watcher im Test aus (kein Netz)
     ORANGE_CUSTODIAL_MODE: E2E_CUSTODIAL ? '1' : '0',
   },
@@ -204,6 +244,14 @@ const ios = await newDevice(DEVICES.iphone);
     const me = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
     assert(me.user && me.user.username === 'admin-ios', `unerwartete /me-Antwort: ${JSON.stringify(me)}`);
     assert(me.user.isAdmin === false, 'erster Nutzer ist Admin geworden');
+  });
+
+  await check('Fußzeile unter „Mehr“ zeigt die aktuelle Version', async () => {
+    const { version } = createRequire(import.meta.url)('../../package.json');
+    await page.click('.nav-btn[data-goto="settings"]');
+    await page.waitForFunction((v) => document.querySelector('#legal-footer-settings')?.innerText.includes(`v${v}`), version);
+    await page.locator('#legal-footer-settings').scrollIntoViewIfNeeded();
+    await shot(page, 'version');
   });
 
   await check('Barkeeper: Projekt mit eigener Gas Station anlegen', async () => {
@@ -408,6 +456,188 @@ const ios = await newDevice(DEVICES.iphone);
       { timeout: 15000 });
   });
 }
+
+// ---------- Fremdes Spiel: Login über ein Projekt, ohne Server-Eintrag ----------
+console.log('\n— Fremdes Spiel —');
+{
+  const { project, secret } = await ios.page.evaluate(async (origin) => (await fetch('/api/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Mintly Lab', allowedOrigins: [origin] }),
+  })).json(), strangerGame.origin);
+  const redeem = (body) => fetch(`${BASE}/api/app-login/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId: project.id, secret, ...body }),
+  });
+  const { page } = await newDevice(DEVICES.iphone);
+  page.setDefaultTimeout(10000);
+  const strangerPay = [];
+  page.on('request', (r) => {
+    const m = /\/api\/pay\/request\/([0-9a-f-]{36})/.exec(r.url());
+    if (m) strangerPay.push(m);
+  });
+  const startLogin = async () => {
+    await page.goto(`${strangerGame.origin}/spiel?level=3`);
+    await page.evaluate(([base, projectId]) => { new window.OrangeBar(base, { projectId }).login(); }, [BASE, project.id]);
+    await page.waitForURL((u) => u.origin === BASE);
+  };
+  const backInGame = async () => {
+    await page.waitForURL((u) => u.origin === strangerGame.origin);
+    return page.evaluate((base) => new window.OrangeBar(base).checkLogin(), BASE);
+  };
+
+  await check('Neuer Spieler: Wallet anlegen, bestätigen, angemeldet zurück im Spiel', async () => {
+    await startLogin();
+    await page.waitForSelector('#view-auth:not(.hidden)');
+    await page.fill('#username', 'fremdspieler');
+    await page.click('#btn-register');
+    await page.waitForSelector('#btn-app-login');
+    const text = await page.textContent('#app-login-banner');
+    assert(text.includes(new URL(strangerGame.origin).host), 'geprüfte Adresse fehlt');
+    await page.waitForTimeout(500);
+    assert(new URL(page.url()).origin === BASE, 'Passkey ohne Tipp gestartet');
+    await shot(page, 'iphone-11-fremdes-spiel');
+    const { address } = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+    await page.click('#btn-app-login');
+    const back = await backInGame();
+    assert(back?.code, JSON.stringify(back));
+    assert(page.url() === `${strangerGame.origin}/spiel?level=3`, `URL nicht aufgeräumt: ${page.url()}`);
+    assert((await redeem({ code: back.code, secret: 'falsch' })).status === 401, 'falsches Secret akzeptiert');
+    const ok = await redeem({ code: back.code });
+    assert(ok.status === 200 && (await ok.json()).address === address, 'falsche Adresse');
+    assert((await redeem({ code: back.code })).status === 400, 'Code zweimal benutzbar');
+  });
+
+  await check('Ablehnen führt ohne Anmeldung zurück ins Spiel', async () => {
+    await startLogin();
+    await page.click('#btn-app-login-cancel');
+    const back = await backInGame();
+    assert(back?.error === 'cancelled' && !back.code, JSON.stringify(back));
+  });
+
+  await check('Sicherheit: untergeschobener Login-Link wird vom SDK verworfen', async () => {
+    await page.goto(`${strangerGame.origin}/?ob_login=1&ob_code=fremd&ob_state=${'x'.repeat(32)}`);
+    const back = await page.evaluate((base) => new window.OrangeBar(base).checkLogin(), BASE);
+    assert(back?.error === 'state', JSON.stringify(back));
+  });
+
+  await check('Sicherheit: nicht eingetragene Adresse bekommt keinen Login-Button', async () => {
+    await page.goto(`${BASE}/?${new URLSearchParams({
+      app_login: '1', project: project.id, return: `${evilApp.origin}/`, state: 'x'.repeat(32),
+    })}`);
+    await page.waitForSelector('#btn-app-login-cancel');
+    assert((await page.$('#btn-app-login')) === null, 'Login-Button angezeigt');
+    await page.click('#btn-app-login-cancel');
+    await page.waitForTimeout(300);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+  });
+  await check('Anleitung: kopierter Code meldet Spieler an und startet eine Zahlung', async () => {
+    const shop = '0x' + 'cd'.repeat(32);
+    await ios.page.goto('/');
+    await ios.page.waitForSelector('#view-wallet:not(.hidden)');
+    await ios.page.click('.nav-btn[data-goto="settings"]');
+    await ios.page.click(`a.p-code[href$="${project.id}"]`);
+    await ios.page.waitForSelector('[data-code="pay"] pre');
+    await ios.page.fill('#address', shop);
+    await shot(ios.page, 'iphone-12-einbinden');
+    const code = await ios.page.evaluate(() => Object.fromEntries(
+      [...document.querySelectorAll('[data-code]')].map((b) => [b.dataset.code, b.querySelector('pre').textContent])));
+    const overflow = await ios.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `Anleitung ${overflow}px zu breit`);
+    await ios.page.goto('/');
+
+    // Die Server-Teile laufen mit einem Mini-Express, die Seiten-Teile im Spiel.
+    const routes = {};
+    new Function('app', 'express', 'process', `${code.loginServer}\n${code.payServer}`)(
+      { post: (path, _json, fn) => { routes[path] = fn; } }, { json: () => null }, { env: { ORANGE_BAR_SECRET: secret } });
+    const call = async (path, body) => {
+      const out = { status: 200, session: {} };
+      await routes[path]({ body, session: out.session }, { sendStatus: (n) => { out.status = n; }, json: () => {} });
+      return out;
+    };
+    let login = null;
+    strangerGame.html = `<!doctype html>${code.base}${code.login}${code.pay}`;
+    await page.route(`${strangerGame.origin}/orange-login`, async (route) => {
+      login = await call('/orange-login', route.request().postDataJSON());
+      return route.fulfill({ status: login.status, body: '{}' });
+    });
+    await page.goto(`${strangerGame.origin}/laden`);
+    await page.click('#ob-login');
+    await page.click('#btn-app-login');
+    await page.waitForURL((u) => u.origin === strangerGame.origin);
+    for (let i = 0; i < 50 && !login; i++) await page.waitForTimeout(100);
+    const { address } = await (await page.context().request.get(`${BASE}/api/auth/me`)).json();
+    assert(login?.status === 200 && login.session.wallet === address, JSON.stringify(login));
+
+    await page.waitForSelector('#ob-buy');
+    await page.click('#ob-buy');
+    await page.waitForURL((u) => u.origin === BASE);
+    await page.waitForFunction((to) => document.querySelector('#send-to')?.value === to, shop);
+    const [, payId] = strangerPay.at(-1);
+    assert((await call('/orange-paid', { id: payId })).status === 402, 'unbezahlte Ware herausgegeben');
+    // Status wie nach einer echten Zahlung – ohne Netzwerk nur so prüfbar.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (...a) => {
+      const body = await (await realFetch(...a)).json();
+      return Response.json({ ...body, status: 'confirmed' });
+    };
+    try {
+      assert((await call('/orange-paid', { id: payId })).status === 200, 'bezahlte Ware verweigert');
+      assert((await call('/orange-paid', { id: payId })).status === 402, 'Zahlung zweimal eingelöst');
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  await check('App-Liste: Spiel trägt sich selbst ein, andere sehen und melden es', async () => {
+    await ios.page.goto('/');
+    await ios.page.click('.nav-btn[data-goto="settings"]');
+    const card = ios.page.locator('.project', { hasText: project.id });
+    await page.goto(`${BASE}/`);
+    await page.click('.nav-btn[data-goto="apps"]');
+    await page.waitForSelector('#apps-list > *');
+    assert(await page.locator('.app-card').count() === 0, 'ohne Häkchen ist etwas in der Liste');
+    assert(!(await card.locator('.l-on').isChecked()), 'Häkchen ist nicht standardmäßig aus');
+    assert(await card.locator('.l-form').isHidden(), 'Formular ohne Häkchen sichtbar');
+    await card.locator('.l-on').click();
+    await card.locator('.p-listing').scrollIntoViewIfNeeded();
+    await shot(ios.page, 'haekchen');
+    const outside = await card.evaluate((c) => [...c.querySelectorAll('button')]
+      .filter((b) => b.getBoundingClientRect().right > c.getBoundingClientRect().right).map((b) => b.textContent));
+    assert(!outside.length, `Knöpfe ragen aus der Karte: ${outside}`);
+    await ios.page.waitForFunction((id) => [...document.querySelectorAll('.project')]
+      .find((e) => e.textContent.includes(id))?.querySelector('.l-url').value, project.id);
+    await card.locator('.l-desc').fill('<b>Bestes</b> Spiel');
+    await card.locator('.l-save').click();
+    await card.locator('.l-msg', { hasText: 'orange-bar.txt' }).waitFor();
+    strangerGame.proof = `${project.id}\n`;
+    await card.locator('.l-save').click();
+    await card.locator('.l-msg', { hasText: '✅' }).waitFor();
+
+    await page.goto(`${BASE}/`);
+    await page.click('.nav-btn[data-goto="apps"]');
+    const app = page.locator('.app-card', { hasText: new URL(strangerGame.origin).host });
+    await app.waitFor();
+    await shot(page, 'iphone-13-apps');
+    assert((await app.textContent()).includes('<b>Bestes</b> Spiel'), 'Beschreibung als HTML gerendert');
+    assert((await app.locator('a.app-open').getAttribute('href')) === `${strangerGame.origin}/`, 'falscher Link');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `App-Liste ${overflow}px zu breit`);
+    await app.locator('button').click();
+    await page.waitForFunction((txt) => document.querySelector('#toast')?.textContent === txt, t('apps.reported'));
+
+    await card.locator('.l-on').click();
+    await card.locator('.l-msg', { hasText: t('apps.nowSecret') }).waitFor();
+    await page.click('.nav-btn[data-goto="home"]');
+    await page.click('.nav-btn[data-goto="apps"]');
+    await app.waitFor({ state: 'detached' });
+  });
+
+  await page.context().close();
+  // Spätere Tests arbeiten mit dem ersten Projekt des Kontos.
+  await ios.page.evaluate((id) => fetch(`/api/projects/${id}`, { method: 'DELETE' }), project.id);
+}
+
+// Konto für „Andere Apps“ – hier angelegt, weil später das Rate-Limit greift.
+const appUser = E2E_CUSTODIAL ? null : await newDevice(DEVICES.iphone);
+if (appUser) await registerUser(appUser.page, 'appnutzer');
 
 // =========================================================================
 console.log(`\n— ${DEVICES.android.name} —`);
@@ -753,6 +983,92 @@ console.log('\n— Self-Custody (WebAuthn-PRF) —');
   }
 }
 
+// ---------- Andere Apps: Anmeldung, Mint, Signatur ----------
+console.log('\n— Andere Apps —');
+{
+  // Eigenes Konto: Dem ersten wurde oben ein Passkey (samt verpacktem Seed) entfernt.
+  // Im Custodial-Lauf ist nur das erste Konto auf Self-Custody umgestellt.
+  const { page } = appUser || ios;
+  page.setDefaultTimeout(10000);
+  const q = (params) => `/?${new URLSearchParams(params)}`;
+  const { address } = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+  const submitted = [];
+  await page.route('**/api/wallet/tx/submit', (route) => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, digest: 'D1', status: 'success' }) });
+  });
+  const waitForApp = () => page.waitForURL((u) => u.origin === friendApp.origin, { timeout: 10000 });
+
+  await check('App-Login: Passkey bestätigen und angemeldet zurück zur App', async () => {
+    await page.goto(q({ app_login: '1', api: `${friendApp.origin}/api`, return: `${friendApp.origin}/spiel` }));
+    await waitForApp();
+    const u = new URL(page.url());
+    assert(u.pathname === '/spiel' && u.searchParams.get('ob_login') === '1', page.url());
+    assert(u.searchParams.get('ob_address') === address, 'falsche Adresse');
+    if (E2E_CUSTODIAL && u.searchParams.get('ob_signature')) return;
+    const expected = createHmac('sha256', LOGIN_SECRET)
+      .update(`${address.toLowerCase()}:N1:${u.searchParams.get('ob_exp')}`).digest('hex');
+    assert(u.searchParams.get('ob_attest') === expected, 'Bestätigung ungültig');
+  });
+
+  await check('Mint: Transaktion der freigegebenen App wird signiert, Seed bleibt im RAM', async () => {
+    await page.goto(q({ mint_sign: '1', token: 'T1', api: `${friendApp.origin}/api`, card_id: 'c1', return: `${friendApp.origin}/karten` }));
+    await waitForApp();
+    const u = new URL(page.url());
+    assert(u.searchParams.get('ob_status') === 'confirmed', page.url());
+    assert(submitted.length === 1 && Buffer.from(submitted[0].txBytesB64, 'base64').toString() === 'tx von der App', 'falsche Transaktion');
+    await page.goto('/');
+    const keys = await page.evaluate(() => Object.keys(sessionStorage).concat(Object.keys(localStorage)));
+    assert(!keys.some((k) => /unlock/.test(k)), `Seed-Speicher gefunden: ${keys}`);
+  });
+
+  await check('Sicherheit: Transaktion direkt im Link wird nie signiert', async () => {
+    submitted.length = 0;
+    const tx = encodeURIComponent(Buffer.from('boese tx').toString('base64'));
+    await page.goto('about:blank');
+    await page.goto(`${q({ mint_sign: '1', card_id: 'c1', return: `${evilApp.origin}/` })}#tx=${tx}`);
+    await page.waitForSelector('#toast:not(.hidden)');
+    await page.waitForTimeout(1000);
+    assert(submitted.length === 0, 'Transaktion wurde signiert');
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+  });
+
+  for (const [name, params] of [
+    ['mint_sign', { mint_sign: '1', token: 'T' }], ['mint_batch', { mint_batch: '1', batch: 'B' }],
+    ['burn_sign', { burn_sign: '1', token: 'T', nft_id: '0x1' }], ['burn_batch', { burn_batch: '1', batch: 'B' }],
+    ['void_sign', { void_sign: '1', token: 'T', nft_id: '0x1' }],
+  ]) {
+    await check(`Sicherheit: ${name} von nicht freigegebener App wird abgelehnt`, async () => {
+      submitted.length = 0; evilApp.calls.length = 0;
+      await page.goto(q({ ...params, card_id: 'c1', api: `${evilApp.origin}/api`, return: `${evilApp.origin}/` }));
+      await page.waitForFunction((txt) => document.querySelector('#toast')?.textContent === txt, t('app.untrusted'));
+      await page.waitForTimeout(300);
+      assert(!submitted.length && !evilApp.calls.length, 'fremde App wurde benutzt');
+      assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+    });
+  }
+
+  const ownerSign = (engine) => q({
+    ilf_owner_sign: 'S1', engine, return: `${engine}/ei`, ilf_owner_sign_exp: '1', ilf_owner_sign_attest: 'a',
+  });
+  await check('Life Forms: Owner-Signatur geht gültig zurück ans Spiel', async () => {
+    await page.goto(ownerSign(friendApp.origin));
+    await page.click('#btn-ilf-owner-sign-run');
+    await waitForApp();
+    const signature = new URL(page.url()).searchParams.get('ob_owner_signature');
+    const key = await verifyPersonalMessageSignature(new TextEncoder().encode(OWNER_MESSAGE), signature);
+    assert(key.toIotaAddress() === address, 'Signatur gehört nicht zur Wallet');
+  });
+
+  await check('Sicherheit: Owner-Signatur für nicht freigegebene Engine wird abgelehnt', async () => {
+    evilApp.calls.length = 0;
+    await page.goto(ownerSign(evilApp.origin));
+    await page.click('#btn-ilf-owner-sign-run');
+    await page.waitForFunction((txt) => document.querySelector('#send-msg')?.textContent === txt, t('app.untrusted'));
+    assert(!evilApp.calls.length && new URL(page.url()).origin === BASE, 'fremde Engine wurde benutzt');
+  });
+}
+
 // ---------- Security-Header ----------
 await check('Security-Header gesetzt (CSP, Frame-Schutz, nosniff, no-store für API)', async () => {
   const page = (await newDevice(DEVICES.iphone)).page;
@@ -793,6 +1109,9 @@ await check('Keine CSP-Verstöße im gesamten Lauf', async () => {
 // ---------- Abschluss ----------
 await browser.close();
 server.kill();
+friendApp.close();
+evilApp.close();
+strangerGame.close();
 
 console.log(`\n${'='.repeat(52)}\nE2E-Ergebnis: ${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);

@@ -49,3 +49,11 @@ test('HSTS nur über HTTPS (per lokalem Proxy), abschaltbar', async () => {
   assert.equal(hstsMaxAgeFromEnv('31536000'), 31536000);
   assert.equal(hstsMaxAgeFromEnv('quatsch'), 15552000);
 });
+
+test('Freigegebene Apps: connect-src und iframe nur für die eingetragenen Origins', async () => {
+  const h = await headersFor('/', {}, { connectOrigins: ['https://app.example'], frameAncestors: ['https://portal.example'] });
+  const csp = h.get('content-security-policy');
+  assert.match(csp, /connect-src 'self' https:\/\/app\.example;/);
+  assert.match(csp, /frame-ancestors 'self' https:\/\/portal\.example$/);
+  assert.equal(h.get('x-frame-options'), null, 'DENY würde das freigegebene iframe blockieren');
+});

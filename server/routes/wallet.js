@@ -17,7 +17,8 @@ import {
 } from '../db.js';
 import {
   getAddress, getBalance, getOwnedObjects, getActivity,
-  sendIota, sendObject, isValidAddress, NANOS_PER_IOTA,
+  sendIota, sendObject, executePreparedTransaction, signOwnerPersonalMessage,
+  isValidAddress, NANOS_PER_IOTA,
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
   buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
   initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
@@ -25,6 +26,7 @@ import {
 import { requireAuth } from '../session.js';
 import { policyCheck } from '../identity/policy.js';
 import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
+import { marketPayload } from '../ilf-marketplace.js';
 
 export const walletRouter = Router();
 walletRouter.use(requireAuth);
@@ -62,6 +64,18 @@ export function isWrappedSeed(wrapped) {
 }
 
 const userNetwork = (req) => req.user.network || config.iotaNetwork;
+
+// ILF_CHECKOUT_BRIDGE_V2: Shop-Zahlungen nutzen das Barkeeper-Projekt-Netzwerk (nicht nur User-Default).
+function paymentNetwork(req, payRequestId) {
+  if (payRequestId) {
+    const pr = getPayRequest.get(String(payRequestId));
+    if (pr?.project_id) {
+      const project = getProject.get(pr.project_id);
+      if (project?.enabled) return project.network;
+    }
+  }
+  return userNetwork(req);
+}
 
 walletRouter.get('/summary', async (req, res) => {
   const address = getAddress(req.user.id);
@@ -113,27 +127,46 @@ walletRouter.get('/activity', async (req, res) => {
 });
 
 // ---------- Transaktion vorbereiten (nur Custodial-Modus) ----------
-// body: { kind: 'iota'|'nft', to, amountNanos?, objectId?, payRequestId? }
+// body: { kind: 'iota'|'nft'|'programmable'|'marketplace'|'owner_sign', … }
 walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
-  const { kind, to, amountNanos, objectId, payRequestId } = req.body || {};
-  if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse (0x + 64 Hex-Zeichen).' });
-
-  const network = userNetwork(req);
+  const { kind, to, amountNanos, objectId, payRequestId, txBytesB64, mintOrderId } = req.body || {};
+  const network = paymentNetwork(req, payRequestId);
   let tx;
-  if (kind === 'iota') {
+  if (kind === 'marketplace') {
+    try {
+      const p = await marketPayload(req.body?.engine, req.body?.stage, getAddress(req.user.id));
+      tx = { kind, txBytesB64: p.tx_bytes_b64, network: p.chain.slice(5), stage: req.body.stage };
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  } else if (kind === 'programmable') {
+    if (typeof txBytesB64 !== 'string' || txBytesB64.length < 16) {
+      return res.status(400).json({ error: 'Fehlende Transaktionsdaten.' });
+    }
+    tx = { kind, txBytesB64, mintOrderId: mintOrderId || null, network };
+  } else if (kind === 'owner_sign') {
+    const messageB64 = String(req.body?.messageB64 || '');
+    const signId = String(req.body?.signId || '');
+    if (messageB64.length < 8 || !signId.trim()) {
+      return res.status(400).json({ error: 'Fehlende Signatur-Daten.' });
+    }
+    tx = { kind, messageB64, signId: signId.trim() };
+  } else if (kind === 'iota') {
+    if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse (0x + 64 Hex-Zeichen).' });
     let amount;
     try { amount = BigInt(amountNanos); } catch { amount = 0n; }
     if (amount <= 0n) return res.status(400).json({ error: 'Betrag muss größer als 0 sein.' });
     tx = { kind, to, amountNanos: amount.toString(), network };
   } else if (kind === 'nft') {
+    if (!isValidAddress(to)) return res.status(400).json({ error: 'Ungültige Zieladresse (0x + 64 Hex-Zeichen).' });
     if (!/^0x[0-9a-fA-F]+$/.test(String(objectId || ''))) {
       return res.status(400).json({ error: 'Ungültige Objekt-ID.' });
     }
     tx = { kind, to, objectId, network };
   } else {
-    return res.status(400).json({ error: "kind muss 'iota' oder 'nft' sein." });
+    return res.status(400).json({ error: "kind muss 'iota', 'nft', 'programmable', 'marketplace' oder 'owner_sign' sein." });
   }
-  if (payRequestId) {
+  if (payRequestId && kind !== 'programmable' && kind !== 'marketplace' && kind !== 'owner_sign') {
     const pr = getPayRequest.get(String(payRequestId));
     if (!pr || pr.status !== 'pending' || pr.expires_at < now()) {
       return res.status(400).json({ error: 'Zahlungsanfrage ungültig oder abgelaufen.' });
@@ -215,9 +248,13 @@ walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
 
   const tx = JSON.parse(row.payload);
   try {
-    const result = tx.kind === 'iota'
-      ? await sendIota(tx.network, req.user.id, tx.to, tx.amountNanos)
-      : await sendObject(tx.network, req.user.id, tx.objectId, tx.to);
+    const result = (tx.kind === 'programmable' || tx.kind === 'marketplace')
+      ? await executePreparedTransaction(tx.network, req.user.id, tx.txBytesB64)
+      : tx.kind === 'owner_sign'
+        ? await signOwnerPersonalMessage(req.user.id, tx.messageB64)
+        : tx.kind === 'iota'
+          ? await sendIota(tx.network, req.user.id, tx.to, tx.amountNanos)
+          : await sendObject(tx.network, req.user.id, tx.objectId, tx.to);
     if (tx.payRequestId) {
       updatePayRequestStatus.run(
         payRequestStatusFromChain(result.status, result.digest),
@@ -378,7 +415,7 @@ const notSelfCustody = (res) => res.status(400).json({
 walletRouter.post('/tx/build', async (req, res) => {
   if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
   const { to, amountNanos, objectId, payRequestId } = req.body || {};
-  const network = userNetwork(req);
+  const network = paymentNetwork(req, payRequestId);
   let txMeta = null;
   let pr = null;
   if (payRequestId) {
@@ -455,7 +492,13 @@ walletRouter.post('/tx/submit', async (req, res) => {
     if (!binding.ok) return res.status(400).json({ error: binding.error, code: 'pay-request-mismatch' });
   }
   try {
-    const result = await submitSignedTransaction(userNetwork(req), txBytesB64, signatureB64);
+    let network = paymentNetwork(req, payRequestId);
+    if (req.body?.marketStage) {
+      const p = await marketPayload(req.body.engine, req.body.marketStage, getAddress(req.user.id));
+      if (p.tx_bytes_b64 !== txBytesB64) throw new Error('Transaktion stimmt nicht mit der geprüften Anfrage überein.');
+      network = p.chain.slice(5);
+    }
+    const result = await submitSignedTransaction(network, txBytesB64, signatureB64);
     if (binding) {
       consumePayRequestTx(binding.id);
       updatePayRequestStatus.run(

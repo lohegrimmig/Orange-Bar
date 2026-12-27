@@ -12,20 +12,26 @@
 // ORANGE_HSTS: Sekunden für Strict-Transport-Security (Standard 15552000 = 180 Tage,
 // 0 = aus). Gesendet nur über HTTPS (req.secure – hinter Proxys dank trust proxy korrekt).
 
-export const CSP = [
+/**
+ * connectOrigins: freigegebene Apps, deren API die Wallet direkt abfragt (Mint, Signatur).
+ * frameAncestors: Seiten, die die Wallet einbetten dürfen; leer = niemand.
+ */
+export const buildCsp = ({ connectOrigins = [], frameAncestors = [] } = {}) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self'",
-  "connect-src 'self'",
+  ["connect-src 'self'", ...connectOrigins].join(' '),
   "manifest-src 'self'",
   "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
-  "frame-ancestors 'none'",
+  `frame-ancestors ${frameAncestors.length ? ["'self'", ...frameAncestors].join(' ') : "'none'"}`,
 ].join('; ');
+
+export const CSP = buildCsp();
 
 export const PERMISSIONS_POLICY = [
   'camera=()', 'microphone=()', 'geolocation=()', 'payment=()', 'usb=()',
@@ -38,12 +44,14 @@ export function hstsMaxAgeFromEnv(raw = process.env.ORANGE_HSTS) {
   return /^\d+$/.test(v) ? Number(v) : 15552000;
 }
 
-export function securityHeaders({ hstsMaxAge = hstsMaxAgeFromEnv() } = {}) {
+export function securityHeaders({ hstsMaxAge = hstsMaxAgeFromEnv(), connectOrigins = [], frameAncestors = [] } = {}) {
+  const csp = buildCsp({ connectOrigins, frameAncestors });
   return (req, res, next) => {
     res.set({
-      'Content-Security-Policy': CSP,
+      'Content-Security-Policy': csp,
       'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
+      // X-Frame-Options kennt keine Liste – mit Freigaben gilt nur frame-ancestors.
+      ...(frameAncestors.length ? {} : { 'X-Frame-Options': 'DENY' }),
       // Kein Pfad/Query an Dritte (Zahlungs-IDs, Login-Parameter); same-origin bleibt vollständig.
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Permissions-Policy': PERMISSIONS_POLICY,

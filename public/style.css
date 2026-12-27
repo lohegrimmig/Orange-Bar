@@ -601,3 +601,52 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
   margin: 0;
   text-align: center;
 }
+
+/* ---------- Anleitung „In App oder Spiel einbinden“ ---------- */
+.guide-link {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 0 14px; padding: 14px 16px; border-radius: var(--radius);
+  background: var(--orange-soft); border: 1px solid var(--orange);
+  color: var(--text); text-decoration: none;
+}
+.guide-link .guide-icon { font-size: 1.6rem; }
+.guide-link strong, .guide-link .small { display: block; }
+.guide main { max-width: 760px; }
+.guide .brand { color: var(--text); text-decoration: none; }
+.guide h1 { margin: 14px 0 6px; font-size: 1.7rem; line-height: 1.2; }
+.guide .card h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 1.15rem; }
+.guide .step {
+  flex: none; min-width: 34px; height: 34px; padding: 0 8px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(90deg, var(--orange), var(--orange-hi)); color: #1a1005; font-weight: 800;
+}
+.guide ol, .guide ul { margin: 0 0 14px; padding-left: 1.3rem; }
+.guide li { margin: 6px 0; }
+.guide-pick { margin: 26px 0 12px; font-size: 1.25rem; }
+.guide-warn { padding: 10px 12px; border-radius: 12px; background: var(--orange-soft); }
+.guide-btn {
+  display: block; padding: 13px; border-radius: 14px; text-align: center; font-weight: 700;
+  color: var(--text); text-decoration: none;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid var(--card-border);
+}
+.guide pre {
+  margin: 0; padding: 14px; overflow-x: auto; border-radius: 14px;
+  background: #050403; border: 1px solid var(--line);
+  font: 0.8rem/1.5 ui-monospace, Menlo, Consolas, monospace; -webkit-user-select: text; user-select: text;
+}
+
+/* ---------- App-Liste ---------- */
+.guide-note { padding: 12px 14px; border-radius: 14px; background: var(--orange-soft); }
+.app-name { font-size: 1.1rem; overflow-wrap: anywhere; }
+.app-host { color: var(--orange-hi); overflow-wrap: anywhere; }
+.app-card p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.app-actions { display: flex; gap: 10px; margin-top: 12px; }
+.app-actions > * { flex: 1; margin: 0; }
+.app-open {
+  display: flex; align-items: center; justify-content: center; padding: 12px; border-radius: 14px;
+  background: linear-gradient(90deg, var(--orange), var(--orange-hi)); color: #1a1005; font-weight: 700; text-decoration: none;
+}
+.p-listing { margin-top: 14px; }
+.p-listing .toggle-row { font-weight: 700; }
+.project .btn-row { flex-wrap: wrap; }
+.project .btn-row > button { flex: 1 1 40%; }
