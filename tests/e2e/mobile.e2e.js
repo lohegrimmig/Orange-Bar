@@ -590,7 +590,15 @@ console.log('\n— Fremdes Spiel —');
     await ios.page.goto('/');
     await ios.page.click('.nav-btn[data-goto="settings"]');
     const card = ios.page.locator('.project', { hasText: project.id });
-    await card.locator('.p-listing summary').click();
+    await page.goto(`${BASE}/`);
+    await page.click('.nav-btn[data-goto="apps"]');
+    await page.waitForSelector('#apps-list > *');
+    assert(await page.locator('.app-card').count() === 0, 'ohne Häkchen ist etwas in der Liste');
+    assert(!(await card.locator('.l-on').isChecked()), 'Häkchen ist nicht standardmäßig aus');
+    assert(await card.locator('.l-form').isHidden(), 'Formular ohne Häkchen sichtbar');
+    await card.locator('.l-on').click();
+    await card.locator('.p-listing').scrollIntoViewIfNeeded();
+    await shot(ios.page, 'haekchen');
     await ios.page.waitForFunction((id) => [...document.querySelectorAll('.project')]
       .find((e) => e.textContent.includes(id))?.querySelector('.l-url').value, project.id);
     await card.locator('.l-desc').fill('<b>Bestes</b> Spiel');
@@ -611,6 +619,12 @@ console.log('\n— Fremdes Spiel —');
     assert(overflow <= 0, `App-Liste ${overflow}px zu breit`);
     await app.locator('button').click();
     await page.waitForFunction((txt) => document.querySelector('#toast')?.textContent === txt, t('apps.reported'));
+
+    await card.locator('.l-on').click();
+    await card.locator('.l-msg', { hasText: t('apps.nowSecret') }).waitFor();
+    await page.click('.nav-btn[data-goto="home"]');
+    await page.click('.nav-btn[data-goto="apps"]');
+    await app.waitFor({ state: 'detached' });
   });
 
   await page.context().close();

@@ -1589,20 +1589,21 @@ function renderProject(p) {
       <button class="danger p-del" data-i18n="bk.delete">Löschen</button>
     </div>
     <div class="p-grants small muted"></div>
-    <details class="p-listing">
-      <summary>📣 <span data-i18n="apps.listing">In der App-Liste zeigen</span> <span class="badge l-state"></span></summary>
+    <div class="p-listing">
+      <label class="toggle-row"><span>📣 <span data-i18n="apps.listing">Öffentlich in der App-Liste zeigen</span> <span class="badge l-state"></span></span>
+        <input type="checkbox" class="switch l-on" disabled /></label>
+      <p class="muted small" data-i18n="apps.secret">Ohne Häkchen bleibt dein Projekt geheim und erscheint nicht in der Liste. Anmelden und Bezahlen funktionieren trotzdem.</p>
+      <div class="l-form hidden">
       <p class="small" data-i18n="apps.proof">Lege auf deiner Webseite diese Textdatei mit deiner Projekt-ID als Inhalt an:</p>
       <code class="small wrap l-file"></code>
       <div class="field"><label data-i18n="apps.url">Adresse deines Spiels</label>
         <input class="l-url" placeholder="https://mein-spiel.example/" autocapitalize="none" spellcheck="false" /></div>
       <div class="field"><label data-i18n="apps.desc">Ein Satz zu deinem Spiel (max. 140 Zeichen)</label>
         <input class="l-desc" maxlength="140" /></div>
-      <div class="btn-row">
-        <button class="primary l-save" data-i18n="apps.publish">Prüfen und zeigen</button>
-        <button class="secondary l-remove" data-i18n="apps.unlist">Nicht mehr zeigen</button>
+      <button class="primary l-save" data-i18n="apps.publish">Prüfen und zeigen</button>
       </div>
       <p class="msg l-msg" role="status"></p>
-    </details>
+    </div>
     <p class="msg p-msg" role="status"></p>`;
 
   el.querySelector('.p-name').textContent = p.name;
@@ -1678,6 +1679,7 @@ function renderProject(p) {
 function setupListing(el, p) {
   const q = (s) => el.querySelector(s);
   const path = `/api/projects/${encodeURIComponent(p.id)}/listing`;
+  let listed = false;
   const fileHint = () => {
     let origin = (p.allowedOrigins || [])[0] || 'https://…';
     try { origin = new URL(q('.l-url').value).origin; } catch { /* noch unvollständig */ }
@@ -1685,7 +1687,7 @@ function setupListing(el, p) {
   };
   const showState = (l) => {
     q('.l-state').textContent = l.hidden ? t('apps.stateHidden') : l.listed ? t('apps.stateOn') : t('apps.stateOff');
-    show(q('.l-remove'), l.listed);
+    listed = l.listed;
   };
   const run = async (body, method, done) => {
     q('.l-save').disabled = true;
@@ -1702,21 +1704,27 @@ function setupListing(el, p) {
     q('.l-desc').value = l.description;
     showState(l);
     fileHint();
+    q('.l-on').checked = l.listed;
+    show(q('.l-form'), l.listed);
+    q('.l-on').disabled = false;
   }).catch(() => {});
   q('.l-url').addEventListener('input', fileHint);
   q('.l-save').addEventListener('click', () => void run(
     { url: q('.l-url').value.trim(), description: q('.l-desc').value }, 'POST', '✅ ' + t('saved')));
-  q('.l-remove').addEventListener('click', () => void run(undefined, 'DELETE', t('saved')));
+  // Häkchen setzen öffnet nur das Formular; öffentlich wird es erst mit „Prüfen und zeigen“.
+  q('.l-on').addEventListener('change', async () => {
+    const on = q('.l-on').checked;
+    if (!on && listed) {
+      q('.l-on').disabled = true;
+      await run(undefined, 'DELETE', t('apps.nowSecret'));
+      q('.l-on').checked = listed; // bei einem Fehler bleibt es sichtbar
+      q('.l-on').disabled = false;
+    } else setMsg(q('.l-msg'), '');
+    show(q('.l-form'), q('.l-on').checked);
+  });
 }
 
 // ---------- App-Liste ----------
-// Eigene Apps des Betreibers: nur sichtbar, wenn sie auf diesem Server freigegeben sind.
-const OPERATOR_APPS = [
-  { name: 'Mintly Lab', url: 'https://mintlylab.com/' },
-  { name: 'IOTA Life Forms', url: 'https://ilf.assistentenplanung.de/delegation/' },
-  { name: 'IOTA Event Bridge', url: 'https://iotabridge.mintlylab.com/' },
-];
-
 function renderApp(a, admin) {
   const el = document.createElement('div');
   el.className = 'card glass app-card';
@@ -1731,18 +1739,15 @@ function renderApp(a, admin) {
   add('strong', 'app-name', a.name);
   add('div', 'small app-host', host);
   if (a.description) add('p', 'small', a.description);
-  if (a.id) {
-    add('p', 'small muted', [
-      `${a.payments} ${t('apps.payments')}`, `${a.logins} ${t('apps.logins')}`,
-      a.network === 'mainnet' ? '' : `${a.network}: ${t('apps.play')}`,
-    ].filter(Boolean).join(' · '));
-  } else add('p', 'small muted', t('apps.operator'));
+  add('p', 'small muted', [
+    `${a.payments} ${t('apps.payments')}`, `${a.logins} ${t('apps.logins')}`,
+    a.network === 'mainnet' ? '' : `${a.network}: ${t('apps.play')}`,
+  ].filter(Boolean).join(' · '));
   const row = add('div', 'app-actions', '');
   const open = add('a', 'app-open', t('apps.open'), row);
   if (/^https?:$/.test(new URL(a.url).protocol)) open.href = a.url;
   open.target = '_blank';
   open.rel = 'noopener';
-  if (!a.id) return el;
   const act = (label, path, body, done) => {
     const b = add('button', 'secondary', label, row);
     b.type = 'button';
@@ -1764,11 +1769,10 @@ function renderApp(a, admin) {
 
 async function loadApps() {
   const box = $('#apps-list');
-  const own = OPERATOR_APPS.filter((a) => (state.trustedApps || []).includes(new URL(a.url).origin));
   let data = { apps: [] };
   let error = '';
   try { data = await api('/api/directory'); } catch (err) { error = err.message; }
-  box.replaceChildren(...own.map((a) => renderApp(a)), ...data.apps.map((a) => renderApp(a, data.admin)));
+  box.replaceChildren(...data.apps.map((a) => renderApp(a, data.admin)));
   if (error || !box.children.length) {
     const p = document.createElement('p');
     p.className = 'muted small';

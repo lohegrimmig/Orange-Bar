@@ -11,7 +11,7 @@
 1. **Create a project:** in the wallet under **More** → “Create new project”, and enter your game's web address there.
 2. **Copy the code:** tap **“Code to embed”** on your project. Your project ID is already filled in.
 3. **Paste it** into your game's page and server. Done: players can sign in and pay with IOTA.
-4. **Get found:** add your game to the wallet's **“Apps”** tab yourself. Free, no approval.
+4. **Get found, if you want:** tick a box on your project and your game appears in the wallet's **“Apps”** tab. Unticked it stays secret.
 
 👉 **Every wallet has the simple guide with ready-made code at `/einbinden.html`.** Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
@@ -46,8 +46,7 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 - **Back to the app:** after confirming, a “Back to …” button returns you, signed in, to the app you came from.
 - **Sign-in for third-party games:** through their own project, without an entry in the wallet operator's `.env`.
 - **Simple embedding guide:** `/einbinden.html` with ready-made code to copy.
-- **New “Apps” tab:** operators add their game themselves, users can report entries, admins can hide them.
-- **Mintly Lab and IOTA Life Forms** now use the same wallet from this repository.
+- **New “Apps” tab:** operators show their game with a tick box (default: secret), users can report entries, admins can hide them.
 
 ### Upgrade notes for v1.3.0
 
