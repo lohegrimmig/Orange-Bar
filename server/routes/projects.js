@@ -12,6 +12,7 @@ import {
   publicProject, claimGas,
 } from '../projects.js';
 import { getBalance } from '../wallet.js';
+import { saveListing, ownerListing, removeListing } from '../directory.js';
 import { canCreateBarkeeper } from '../barkeeper-access.js';
 
 export const projectsRouter = Router();
@@ -99,6 +100,25 @@ projectsRouter.post('/:id/secret', (req, res) => {
   const secret = rotateProjectSecret(req.user.id, req.params.id);
   if (!secret) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
   res.json({ ok: true, secret });
+});
+
+// Eintrag in der App-Liste. Eintragen ruft die Seite des Spiels ab – daher eigenes Limit.
+const ownProject = (req, res, next) => {
+  req.project = getProject.get(req.params.id);
+  if (!req.project || req.project.barkeeper_id !== req.user.id) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
+  next();
+};
+projectsRouter.get('/:id/listing', ownProject, (req, res) => res.json(ownerListing(req.project.id)));
+projectsRouter.post('/:id/listing',
+  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `listing:${req.user.id}` }), ownProject,
+  async (req, res) => {
+    try { res.json(await saveListing(req.project, req.body || {})); } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  });
+projectsRouter.delete('/:id/listing', ownProject, (req, res) => {
+  removeListing(req.project.id);
+  res.json(ownerListing(req.project.id));
 });
 
 // Projekt löschen.

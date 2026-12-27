@@ -11,9 +11,8 @@
 // sonst wird Admin, wer sich zuerst mit diesem Namen registriert. Der Server warnt
 // deshalb beim Start (adminStatus().unclaimedNames).
 //
-// Hinweis: Seit dem Entfernen des Legacy-Admin-Routers (Juli 2026) schaltet das Flag
-// keine Server-Funktion frei; es wird nur als `isAdmin` an die App gemeldet. Jede
-// künftige Admin-Route muss `requireAdmin` verwenden.
+// Das Flag erlaubt nur, Einträge der App-Liste auszublenden (server/routes/directory.js).
+// Jede weitere Admin-Route muss `requireAdmin` verwenden.
 import { config } from './config.js';
 import { db, getUserById, getUserByName } from './db.js';
 

@@ -15,6 +15,8 @@ import { agentRouter } from './routes/agent.js';
 import { twoFactorRouter } from './routes/twofactor.js';
 import { pushRouter } from './routes/push.js';
 import { projectsRouter } from './routes/projects.js';
+import { directoryRouter } from './routes/directory.js';
+import { recheckListings } from './directory.js';
 import { identityRouter, verifyRouter } from './routes/identity.js';
 import { facilitatorRouter } from './routes/facilitator.js';
 import { ilfRouter } from './routes/ilf.js';
@@ -92,6 +94,7 @@ app.use('/api/2fa', rateLimit({ windowMs: 60_000, max: 15 }), twoFactorRouter);
 app.use('/api/wallet', walletRouter);
 app.use('/api/push', pushRouter);
 app.use('/api/projects', projectsRouter);
+app.use('/api/directory', directoryRouter);
 app.use('/api/pay', payRouter);
 app.use('/api/agent', agentRouter);
 app.use('/api/identity', identityRouter);
@@ -128,6 +131,7 @@ app.get('/api/config', (_req, res) => {
 app.use(express.static(join(__dirname, '..', 'public')));
 
 setInterval(cleanupExpired, 60_000).unref();
+setInterval(() => void recheckListings(), 3_600_000).unref();
 
 // Guthaben-Beobachter für Eingang-Benachrichtigungen (deaktivierbar für Tests).
 if (process.env.ORANGE_DISABLE_WATCHER !== '1') {

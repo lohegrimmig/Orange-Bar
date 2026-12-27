@@ -7,7 +7,7 @@
 // Die Adresse steht bewusst nicht in der Rückleitung: Nur wer das Projekt-Secret kennt,
 // bekommt sie, und nur einmal pro Code. `state` prüft das SDK im Browser des Spielers.
 import { randomBytes, createHash } from 'node:crypto';
-import { getProject, insertChallenge, getChallenge, deleteChallenge, now } from './db.js';
+import { getProject, countProjectLogin, insertChallenge, getChallenge, deleteChallenge, now } from './db.js';
 import { normalizeOrigin, verifyProjectSecret } from './projects.js';
 
 export const LOGIN_CODE_TTL = 120; // Sekunden
@@ -73,5 +73,6 @@ export function redeemLoginCode({ projectId, secret, code }) {
   if (deleteChallenge.run(row.id).changes !== 1 || row.expires_at < now()) {
     throw fail(400, 'Code abgelaufen oder schon benutzt.');
   }
+  countProjectLogin.run(project.id); // nur eine Zahl für die App-Liste, kein Nutzerbezug
   return { address: payload.address, projectId: project.id };
 }

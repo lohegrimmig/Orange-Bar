@@ -1589,6 +1589,20 @@ function renderProject(p) {
       <button class="danger p-del" data-i18n="bk.delete">Löschen</button>
     </div>
     <div class="p-grants small muted"></div>
+    <details class="p-listing">
+      <summary>📣 <span data-i18n="apps.listing">In der App-Liste zeigen</span> <span class="badge l-state"></span></summary>
+      <p class="small" data-i18n="apps.proof">Lege auf deiner Webseite diese Textdatei mit deiner Projekt-ID als Inhalt an:</p>
+      <code class="small wrap l-file"></code>
+      <div class="field"><label data-i18n="apps.url">Adresse deines Spiels</label>
+        <input class="l-url" placeholder="https://mein-spiel.example/" autocapitalize="none" spellcheck="false" /></div>
+      <div class="field"><label data-i18n="apps.desc">Ein Satz zu deinem Spiel (max. 140 Zeichen)</label>
+        <input class="l-desc" maxlength="140" /></div>
+      <div class="btn-row">
+        <button class="primary l-save" data-i18n="apps.publish">Prüfen und zeigen</button>
+        <button class="secondary l-remove" data-i18n="apps.unlist">Nicht mehr zeigen</button>
+      </div>
+      <p class="msg l-msg" role="status"></p>
+    </details>
     <p class="msg p-msg" role="status"></p>`;
 
   el.querySelector('.p-name').textContent = p.name;
@@ -1616,6 +1630,7 @@ function renderProject(p) {
   el.querySelector('.p-age').value = String(p.agePolicy || 0);
   el.querySelector('.p-enabled').checked = p.enabled;
 
+  setupListing(el, p);
   const pmsg = el.querySelector('.p-msg');
   el.querySelector('.p-station').addEventListener('click', () => {
     navigator.clipboard?.writeText(p.stationAddress); toast(t('copied'));
@@ -1658,6 +1673,108 @@ function renderProject(p) {
     catch (err) { setMsg(pmsg, err.message); }
   });
   return el;
+}
+
+function setupListing(el, p) {
+  const q = (s) => el.querySelector(s);
+  const path = `/api/projects/${encodeURIComponent(p.id)}/listing`;
+  const fileHint = () => {
+    let origin = (p.allowedOrigins || [])[0] || 'https://…';
+    try { origin = new URL(q('.l-url').value).origin; } catch { /* noch unvollständig */ }
+    q('.l-file').textContent = `${origin}/.well-known/orange-bar.txt`;
+  };
+  const showState = (l) => {
+    q('.l-state').textContent = l.hidden ? t('apps.stateHidden') : l.listed ? t('apps.stateOn') : t('apps.stateOff');
+    show(q('.l-remove'), l.listed);
+  };
+  const run = async (body, method, done) => {
+    q('.l-save').disabled = true;
+    setMsg(q('.l-msg'), '…', true);
+    try {
+      showState(await api(path, body, method));
+      setMsg(q('.l-msg'), done, true);
+    } catch (err) { setMsg(q('.l-msg'), err.message); }
+    q('.l-save').disabled = false;
+  };
+  fileHint();
+  api(path).then((l) => {
+    q('.l-url').value = l.url || (p.allowedOrigins || [])[0] || '';
+    q('.l-desc').value = l.description;
+    showState(l);
+    fileHint();
+  }).catch(() => {});
+  q('.l-url').addEventListener('input', fileHint);
+  q('.l-save').addEventListener('click', () => void run(
+    { url: q('.l-url').value.trim(), description: q('.l-desc').value }, 'POST', '✅ ' + t('saved')));
+  q('.l-remove').addEventListener('click', () => void run(undefined, 'DELETE', t('saved')));
+}
+
+// ---------- App-Liste ----------
+// Eigene Apps des Betreibers: nur sichtbar, wenn sie auf diesem Server freigegeben sind.
+const OPERATOR_APPS = [
+  { name: 'Mintly Lab', url: 'https://mintlylab.com/' },
+  { name: 'IOTA Life Forms', url: 'https://ilf.assistentenplanung.de/delegation/' },
+  { name: 'IOTA Event Bridge', url: 'https://iotabridge.mintlylab.com/' },
+];
+
+function renderApp(a, admin) {
+  const el = document.createElement('div');
+  el.className = 'card glass app-card';
+  const add = (tag, cls, text, parent = el) => {
+    const n = document.createElement(tag);
+    n.className = cls;
+    n.textContent = text; // Texte stammen von Fremden: nie als HTML
+    parent.appendChild(n);
+    return n;
+  };
+  const host = new URL(a.url).host;
+  add('strong', 'app-name', a.name);
+  add('div', 'small app-host', host);
+  if (a.description) add('p', 'small', a.description);
+  if (a.id) {
+    add('p', 'small muted', [
+      `${a.payments} ${t('apps.payments')}`, `${a.logins} ${t('apps.logins')}`,
+      a.network === 'mainnet' ? '' : `${a.network}: ${t('apps.play')}`,
+    ].filter(Boolean).join(' · '));
+  } else add('p', 'small muted', t('apps.operator'));
+  const row = add('div', 'app-actions', '');
+  const open = add('a', 'app-open', t('apps.open'), row);
+  if (/^https?:$/.test(new URL(a.url).protocol)) open.href = a.url;
+  open.target = '_blank';
+  open.rel = 'noopener';
+  if (!a.id) return el;
+  const act = (label, path, body, done) => {
+    const b = add('button', 'secondary', label, row);
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      try {
+        await api(`/api/directory/${encodeURIComponent(a.id)}/${path}`, body);
+        done(b);
+      } catch (err) { toast(err.message); }
+    });
+  };
+  if (admin) {
+    if (a.reports) add('p', 'warn small', `${t('apps.reports')}: ${a.reports}`);
+    act(a.hidden ? t('apps.show') : t('apps.hide'), 'hide', { hidden: !a.hidden }, loadApps);
+  } else {
+    act(t('apps.report'), 'report', {}, (b) => { b.disabled = true; toast(t('apps.reported')); });
+  }
+  return el;
+}
+
+async function loadApps() {
+  const box = $('#apps-list');
+  const own = OPERATOR_APPS.filter((a) => (state.trustedApps || []).includes(new URL(a.url).origin));
+  let data = { apps: [] };
+  let error = '';
+  try { data = await api('/api/directory'); } catch (err) { error = err.message; }
+  box.replaceChildren(...own.map((a) => renderApp(a)), ...data.apps.map((a) => renderApp(a, data.admin)));
+  if (error || !box.children.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = error || t('apps.none');
+    box.appendChild(p);
+  }
 }
 
 async function createProject() {
@@ -4086,13 +4203,14 @@ async function createAgentStationUi() {
 
 // ---------- Navigation ----------
 function goto(name) {
-  for (const pane of ['home', 'send', 'nfts', 'receive', 'settings', 'verify']) {
+  for (const pane of ['home', 'send', 'nfts', 'receive', 'apps', 'settings', 'verify']) {
     show($(`#pane-${pane}`), pane === name);
   }
   // 'verify' ist ein Deep-Link-Ziel (kein Bottom-Nav-Eintrag) – keinen Tab markieren.
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.goto === name));
   if (name === 'home') refreshHome();
   if (name === 'nfts') loadNfts();
+  if (name === 'apps') loadApps();
   if (name === 'settings') {
     if (state.barkeeperCanCreate || state.barkeeperHasProjects) loadProjects();
     else applyBarkeeperUi();
@@ -4118,6 +4236,7 @@ function initLanguage() {
     setLang(sel.value);
     // Dynamisch gerenderte Bereiche neu aufbauen.
     if (state.user) { renderSettings(); }
+    if (!$('#pane-apps').classList.contains('hidden')) loadApps();
     refreshNftToolbarI18n();
     if (nftObjects.length) {
       populateNftCollectionSelect();

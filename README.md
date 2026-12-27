@@ -11,6 +11,7 @@
 1. **Create a project:** in the wallet under **More** → “Create new project”, and enter your game's web address there.
 2. **Copy the code:** tap **“Code to embed”** on your project. Your project ID is already filled in.
 3. **Paste it** into your game's page and server. Done: players can sign in and pay with IOTA.
+4. **Get found:** add your game to the wallet's **“Apps”** tab yourself. Free, no approval.
 
 👉 **Every wallet has the simple guide with ready-made code at `/einbinden.html`.** Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
@@ -644,6 +645,7 @@ All options are environment variables, see [`.env.example`](.env.example):
 | `POST /api/wallet/tx/build` · `/tx/submit` | Self-custody: build tx bytes · submit a client-signed tx |
 | `GET/POST /api/projects` · `PATCH/DELETE /api/projects/:id` | Manage Barkeeper projects |
 | `POST /api/projects/:id/secret` · `POST /api/app-login/token` | New project secret · redeem login code (third-party games, docs/EXTERNAL_APP_LOGIN.md 0) |
+| `GET /api/directory` · `POST /api/directory/:id/report` · `/:id/hide` · `GET/POST/DELETE /api/projects/:id/listing` | Read app list · report · hide (admin) · own entry |
 | `POST /api/projects/claim-gas` | Draw gas from a project's station (bound to a payment request) |
 | `GET /api/projects/:id/grants` · `/:id/public` | Draw log · public project info |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-game payment requests (CORS-open, optionally project-bound) |

@@ -11,6 +11,7 @@
 1. **Projekt anlegen:** in der Wallet unter **Mehr** → „Neues Projekt erstellen“ und dort die Internetadresse deines Spiels eintragen.
 2. **Code kopieren:** beim Projekt auf **„Code zum Einbinden“** tippen. Deine Projekt-ID steht schon drin.
 3. **Einfügen:** in die Seite und auf den Server deines Spiels. Fertig: Spieler können sich anmelden und mit IOTA bezahlen.
+4. **Gefunden werden:** Trag dein Spiel selbst in den Reiter **„Apps“** der Wallet ein. Kostenlos, ohne Freigabe.
 
 👉 **Die einfache Anleitung mit fertigem Code gibt es in jeder Wallet unter `/einbinden.html`.** Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
 
@@ -655,6 +656,7 @@ Alle Optionen per Umgebungsvariable, siehe [`.env.example`](.env.example):
 | `POST /api/wallet/tx/build` · `/tx/submit` | Self-Custody: Tx-Bytes bauen · clientseitig signierte Tx ausführen |
 | `GET/POST /api/projects` · `PATCH/DELETE /api/projects/:id` | Barkeeper-Projekte verwalten |
 | `POST /api/projects/:id/secret` · `POST /api/app-login/token` | Neues Projekt-Secret · Login-Code einlösen (fremde Spiele, docs/EXTERNAL_APP_LOGIN.md 0) |
+| `GET /api/directory` · `POST /api/directory/:id/report` · `/:id/hide` · `GET/POST/DELETE /api/projects/:id/listing` | App-Liste lesen · melden · ausblenden (Admin) · eigener Eintrag |
 | `POST /api/projects/claim-gas` | Gas aus der Projekt-Station beziehen (an Zahlungsanfrage gebunden) |
 | `GET /api/projects/:id/grants` · `/:id/public` | Bezugs-Protokoll · öffentliche Projekt-Infos |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-Game-Zahlungsanfragen (CORS-offen, optional projektgebunden) |

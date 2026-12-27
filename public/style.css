@@ -634,3 +634,17 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
   background: #050403; border: 1px solid var(--line);
   font: 0.8rem/1.5 ui-monospace, Menlo, Consolas, monospace; -webkit-user-select: text; user-select: text;
 }
+
+/* ---------- App-Liste ---------- */
+.guide-note { padding: 12px 14px; border-radius: 14px; background: var(--orange-soft); }
+.app-name { font-size: 1.1rem; overflow-wrap: anywhere; }
+.app-host { color: var(--orange-hi); overflow-wrap: anywhere; }
+.app-card p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.app-actions { display: flex; gap: 10px; margin-top: 12px; }
+.app-actions > * { flex: 1; margin: 0; }
+.app-open {
+  display: flex; align-items: center; justify-content: center; padding: 12px; border-radius: 14px;
+  background: linear-gradient(90deg, var(--orange), var(--orange-hi)); color: #1a1005; font-weight: 700; text-decoration: none;
+}
+.p-listing { margin-top: 14px; }
+.p-listing summary { cursor: pointer; font-weight: 700; padding: 8px 0; }

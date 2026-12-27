@@ -106,6 +106,7 @@ async function startApp(html = '<!doctype html><title>App</title>') {
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname !== '/favicon.ico') calls.push(pathname);
     res.setHeader('Access-Control-Allow-Origin', '*');
+    if (pathname === '/.well-known/orange-bar.txt') return res.end(app.proof || '');
     if (!pathname.startsWith('/api/')) {
       res.setHeader('Content-Type', 'text/html');
       return res.end(app.html);
@@ -574,6 +575,33 @@ console.log('\n— Fremdes Spiel —');
       assert((await call('/orange-paid', { id: payId })).status === 200, 'bezahlte Ware verweigert');
       assert((await call('/orange-paid', { id: payId })).status === 402, 'Zahlung zweimal eingelöst');
     } finally { globalThis.fetch = realFetch; }
+  });
+
+  await check('App-Liste: Spiel trägt sich selbst ein, andere sehen und melden es', async () => {
+    await ios.page.goto('/');
+    await ios.page.click('.nav-btn[data-goto="settings"]');
+    const card = ios.page.locator('.project', { hasText: project.id });
+    await card.locator('.p-listing summary').click();
+    await ios.page.waitForFunction((id) => [...document.querySelectorAll('.project')]
+      .find((e) => e.textContent.includes(id))?.querySelector('.l-url').value, project.id);
+    await card.locator('.l-desc').fill('<b>Bestes</b> Spiel');
+    await card.locator('.l-save').click();
+    await card.locator('.l-msg', { hasText: 'orange-bar.txt' }).waitFor();
+    strangerGame.proof = `${project.id}\n`;
+    await card.locator('.l-save').click();
+    await card.locator('.l-msg', { hasText: '✅' }).waitFor();
+
+    await page.goto(`${BASE}/`);
+    await page.click('.nav-btn[data-goto="apps"]');
+    const app = page.locator('.app-card', { hasText: new URL(strangerGame.origin).host });
+    await app.waitFor();
+    await shot(page, 'iphone-13-apps');
+    assert((await app.textContent()).includes('<b>Bestes</b> Spiel'), 'Beschreibung als HTML gerendert');
+    assert((await app.locator('a.app-open').getAttribute('href')) === `${strangerGame.origin}/`, 'falscher Link');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `App-Liste ${overflow}px zu breit`);
+    await app.locator('button').click();
+    await page.waitForFunction((txt) => document.querySelector('#toast')?.textContent === txt, t('apps.reported'));
   });
 
   await page.context().close();
