@@ -169,7 +169,7 @@
      * (Passkey-Bestätigung). `api` und `returnUrl` müssen auf der Orange-Bar-Instanz
      * in ORANGE_TRUSTED_APPS freigeschaltet sein.
      * @param {object} opts
-     * @param {string} opts.api  Basis-URL der App-API (z. B. https://spiel.example/api).
+     * @param {string} opts.api  Basis-URL der App-API (z. B. https://deineapp.com/api).
      * @param {string} [opts.returnUrl] Callback auf der App (Standard: aktuelle Seite).
      * @param {'login'|'payout'} [opts.mode='login']  login = Challenge signieren;
      *   payout = nur Wallet-Adresse zurückgeben.

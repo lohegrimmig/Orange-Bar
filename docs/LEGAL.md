@@ -148,7 +148,7 @@ ORANGE_LEGAL_CUSTODY_NOTE=Diese Demo-Instanz verwahrt Testnet-Schlüssel zu Schu
 
 - Konfiguration wird in `server/legal.js` gelesen (kein Neustart von Node bei `.env`-Änderung ohne Prozess-Neustart).
 - API: `GET /api/legal` → `{ configured, serviceName, operatorName, email, links }` für App-Footer.
-- In **Produktion** (wenn `ORANGE_RP_ID` ≠ `localhost`) warnt der Server beim Start, falls nicht konfiguriert.
+- In **Produktion** (wenn `ORANGE_RP_ID` gesetzt ist, z. B. `wallet.deineapp.com`) warnt der Server beim Start, falls nicht konfiguriert.
 - Rechtstexte der Seiten sind derzeit **Deutsch**; Footer-Labels folgen der App-Sprache (i18n).
 
 ---

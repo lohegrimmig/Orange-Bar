@@ -1597,7 +1597,7 @@ function renderProject(p) {
       <p class="small" data-i18n="apps.proof">Lege auf deiner Webseite diese Textdatei mit deiner Projekt-ID als Inhalt an:</p>
       <code class="small wrap l-file"></code>
       <div class="field"><label data-i18n="apps.url">Adresse deines Spiels</label>
-        <input class="l-url" placeholder="https://mein-spiel.example/" autocapitalize="none" spellcheck="false" /></div>
+        <input class="l-url" placeholder="https://deineapp.com/" autocapitalize="none" spellcheck="false" /></div>
       <div class="field"><label data-i18n="apps.desc">Ein Satz zu deinem Spiel (max. 140 Zeichen)</label>
         <input class="l-desc" maxlength="140" /></div>
       <button class="primary l-save" data-i18n="apps.publish">Prüfen und zeigen</button>

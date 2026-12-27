@@ -178,6 +178,7 @@ app.listen(...listenArgs, () => {
   const local = config.rpId === 'localhost';
   const legal = loadLegalConfig();
   console.log(`[orange-bar] Server hört auf ${process.env.ORANGE_BIND_HOST || '*'}:${config.port}`);
+  console.log(`[orange-bar] Im Browser öffnen: ${config.origins[0]}`);
   console.log(`[orange-bar] Version ${config.version} | Wallet-Modus: ${config.walletMode}`);
   if (!legal.configured && !local) {
     console.warn('[orange-bar] ⚠️  Rechtstexte nicht konfiguriert (ORANGE_LEGAL_NAME, E-Mail, Adresse).');

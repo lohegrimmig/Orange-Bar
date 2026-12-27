@@ -11,7 +11,7 @@ Für alle Spiele, die nicht vom Betreiber der Wallet stammen. Der Betreiber muss
 `.env` eintragen; Abschnitte 1–7 gelten nur für seine eigenen Apps.
 
 **Einrichten (Spielbetreiber):** In der Wallet unter **Mehr → Barkeeper** ein Projekt anlegen,
-unter „Erlaubte Herkünfte“ die Adresse des Spiels eintragen (z. B. `https://mein-spiel.example`,
+unter „Erlaubte Herkünfte“ die Adresse des Spiels eintragen (z. B. `https://deineapp.com`,
 Pflicht für den Login) und Projekt-ID und Secret notieren. Secret verloren: „Neues Secret“.
 
 **Spielseite:**
@@ -45,7 +45,7 @@ Spieler mit seinem Passkey.
 
 | Regel | Warum |
 |---|---|
-| Rückkehr nur zu eingetragenen Herkünften, `https` Pflicht (außer `localhost`) | Kein offener Redirect; leere Liste sperrt den Login |
+| Rückkehr nur zu eingetragenen Herkünften, `https` Pflicht (außer beim Testen auf dem eigenen Rechner) | Kein offener Redirect; leere Liste sperrt den Login |
 | Code gilt 120 s, einmal, nur für dieses Projekt und nur mit Secret | Ein abgefangener Link reicht nicht |
 | `state` (macht das SDK) | Schutz vor untergeschobenen Logins |
 | Die Wallet zeigt die geprüfte Adresse und startet den Passkey erst nach einem Tipp | Projektnamen sind frei wählbar |
@@ -58,16 +58,16 @@ darf, regelt `ORANGE_BARKEEPER_MODE` (`open` = jedes Wallet-Konto).
 
 ## Zwei Deployment-Varianten
 
-| | **Upstream** (`main`) | **ILF-Wallet-Fork** (z. B. `wallet.mintlylab.com`) |
+| | **Upstream** (`main`) | **Spiel-Wallet-Fork** (z. B. `wallet.deineapp.com`) |
 |---|-------------|------------------|
 | Query | `?app_login=1&api=…&return=…` | gleich |
-| UI | `#app-login-banner`, „Mit App verbinden“ | ILF-Banner, „Verbindung abschließen“ |
+| UI | `#app-login-banner`, „Mit App verbinden“ | Spiel-Banner, „Verbindung abschließen“ |
 | Server (nach Banner) | `POST /api/auth/external/login/prepare` → `confirm` | `POST /api/ilf/shop-link/complete` |
-| `api`-URL | `https://meine-app.de/api` | ILF: `…/api/shop/orange-bar/link/<id>` **oder** Mintly: `https://meine-app.de/api` |
+| `api`-URL | `https://deineapp.com/api` | Spiel: `…/api/shop/orange-bar/link/<id>` **oder** externe App: `https://deineapp.com/api` |
 
-**Wichtig:** `public/app.js` und die Server-Route gehören zusammen. Ein reines Überschreiben von `app.js` aus `main` auf einem ILF-Server (oder umgekehrt) führt zu schwarzem Bildschirm, fehlenden Bannern oder „Engine-API-Pfad ist ungültig“.
+**Wichtig:** `public/app.js` und die Server-Route gehören zusammen. Ein reines Überschreiben von `app.js` aus `main` auf einem Spiel-Server (oder umgekehrt) führt zu schwarzem Bildschirm, fehlenden Bannern oder „Engine-API-Pfad ist ungültig“.
 
-Reine **`main`-Deployments** folgen ab „Upstream-Ablauf“. ILF-Forks: `contrib/ilf-mintly-bridge/README.md` und `server/lib/mintlyShopLink.js`.
+Reine **`main`-Deployments** folgen ab „Upstream-Ablauf“. Spiel-Forks: `contrib/ilf-mintly-bridge/README.md` und `server/lib/mintlyShopLink.js`.
 
 ---
 
@@ -80,8 +80,8 @@ https://<ORANGE-BAR-HOST>/?app_login=1&api=<APP_API_BASE>&return=<APP_RETURN_URL
 | Parameter | Beispiel | Regeln |
 |-----------|----------|--------|
 | `app_login` | `1` | Pflicht |
-| `api` | `https://iotabridge.example.com/api` | HTTPS (Prod); Origin in `ORANGE_TRUSTED_APPS`; Pfad typisch `/api` |
-| `return` | `https://iotabridge.example.com/login` | Ziel nach Login; Origin erlaubt |
+| `api` | `https://spiel.deineapp.com/api` | HTTPS (Prod); Origin in `ORANGE_TRUSTED_APPS`; Pfad typisch `/api` |
+| `return` | `https://spiel.deineapp.com/login` | Ziel nach Login; Origin erlaubt |
 
 ---
 
@@ -100,8 +100,8 @@ https://<ORANGE-BAR-HOST>/?app_login=1&api=<APP_API_BASE>&return=<APP_RETURN_URL
 
 ```json
 {
-  "appApiBase": "https://meine-app.de/api",
-  "appReturnUrl": "https://meine-app.de/callback",
+  "appApiBase": "https://deineapp.com/api",
+  "appReturnUrl": "https://deineapp.com/callback",
   "mode": "login"
 }
 ```
@@ -171,7 +171,7 @@ Prüfen in der App: Referenz-Verifier für Node und Python in
 2. **App zuerst:** v2-Prüfung mit dem neuen Secret einbauen und v1 mit dem alten Secret
    vorerst weiter annehmen (`secretV2` + `secretV1` im Verifier). Deployen.
 3. **Dann die Wallet:** `origin=secret` in `ORANGE_APP_LOGIN_SECRETS` ergänzen und neu
-   starten. Ab jetzt bekommt diese App v2. (Wallets mit ILF-Bridge brauchen zusätzlich das
+   starten. Ab jetzt bekommt diese App v2. (Wallets mit Spiel-Bridge brauchen zusätzlich das
    aktuelle `contrib/ilf-mintly-bridge/ilf.js`.)
 4. Login testen, dann in der App die v1-Annahme entfernen (`secretV1` weglassen).
 5. Wenn alle Apps umgestellt sind: `ORANGE_APP_LOGIN_LEGACY=0` auf der Wallet setzen,
@@ -190,7 +190,7 @@ der Browser-History und ggf. im `Referer`. Im Fragment (`#ob_attest=…`) nicht:
 senden das Fragment nie an einen Server.
 
 - Wallet: App-Origin in `ORANGE_APP_LOGIN_FRAGMENT` eintragen (kommagetrennt). Gilt für
-  `/api/auth/external` und die ILF-Bridge, für Login, Custodial-Signatur und Payout.
+  `/api/auth/external` und die Spiel-Bridge, für Login, Custodial-Signatur und Payout.
 - App: Parameter im Frontend aus `location.hash` lesen, sofort mit
   `history.replaceState` entfernen und per POST ans Backend geben. Helfer:
   `orangeBarParamsFromUrl(href)` (Node) bzw. `params_from_url(url)` (Python) in
@@ -227,7 +227,6 @@ Vor dem App-Bootstrap: bei `ob_login=1` Payload in `sessionStorage` legen; URL e
 
 ## Referenzen
 
-- `docs/DEPLOY_MINTLY.de.md`
+- `docs/DEPLOY.de.md`
 - `contrib/ilf-mintly-bridge/`
 - `contrib/app-login-verify/` (Referenz-Verifier Node/Python)
-- Beispiel-App: [IOTA Event Bridge](https://github.com/lohegrimmig/iotabridge)
