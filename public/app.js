@@ -229,7 +229,7 @@ async function assertTrustedApp(appUrl, returnUrl) {
 
 let cachedLegalFooter = null;
 
-const SECURITY_DOC_URL = 'https://github.com/lohegrimmig/Orange-Bar/blob/main/docs/SECURITY.md#f%C3%BCr-nutzer-v125';
+const SECURITY_DOC_URL = 'https://github.com/lohegrimmig/Orange-Bar/blob/main/docs/SECURITY.md#f%C3%BCr-nutzer-v130';
 
 function renderLegalFooters(legal) {
   if (legal !== undefined) cachedLegalFooter = legal;

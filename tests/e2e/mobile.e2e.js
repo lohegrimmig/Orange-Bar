@@ -8,6 +8,7 @@
 // Hinweis: Die Emulation nutzt Chromium mit iPhone-/Android-Viewport & -UserAgent.
 // Echte Safari-/WebKit-Läufe brauchen einen Mac oder ein installiertes
 // Playwright-WebKit ("npx playwright install webkit").
+import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -243,6 +244,14 @@ const ios = await newDevice(DEVICES.iphone);
     const me = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
     assert(me.user && me.user.username === 'admin-ios', `unerwartete /me-Antwort: ${JSON.stringify(me)}`);
     assert(me.user.isAdmin === false, 'erster Nutzer ist Admin geworden');
+  });
+
+  await check('Fußzeile unter „Mehr“ zeigt die aktuelle Version', async () => {
+    const { version } = createRequire(import.meta.url)('../../package.json');
+    await page.click('.nav-btn[data-goto="settings"]');
+    await page.waitForFunction((v) => document.querySelector('#legal-footer-settings')?.innerText.includes(`v${v}`), version);
+    await page.locator('#legal-footer-settings').scrollIntoViewIfNeeded();
+    await shot(page, 'version');
   });
 
   await check('Barkeeper: Projekt mit eigener Gas Station anlegen', async () => {

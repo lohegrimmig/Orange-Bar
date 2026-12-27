@@ -15,7 +15,7 @@
 
 👉 **Die einfache Anleitung mit fertigem Code gibt es in jeder Wallet unter `/einbinden.html`.** Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
 
-## Sicherheit – aktuelle Version **v1.2.5** (Dezember 2026)
+## Sicherheit – aktuelle Version **v1.3.0** (Dezember 2026)
 
 Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
 deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
@@ -27,9 +27,9 @@ deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
 | **Spiele & Zahlungslinks** | Kein Weiterleiten auf beliebige Phishing-URLs bei `?pay`/`?verify` (v1.2.5) |
 | **Bestätigungsdialogs** | Schutz vor Einbetten/Fremd-Frames (Security-Header, v1.2.5) |
 | **Self-Custody** | Aktivierung nur nach Passkey-Bestätigung (v1.2.5) |
-| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (166 Unit-, 39 E2E-Checks pro Modus) |
+| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (193 Unit-, 56 E2E-Checks pro Modus) |
 
-**Mehr in verständlicher Sprache:** [docs/SECURITY.md – Für Nutzer](docs/SECURITY.md#für-nutzer-v125) ·
+**Mehr in verständlicher Sprache:** [docs/SECURITY.md – Für Nutzer](docs/SECURITY.md#für-nutzer-v130) ·
 **Technik & Betrieb:** [docs/SECURITY.md](docs/SECURITY.md) gesamt.
 
 In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr** (und auf dem Server in `/api/health`).
@@ -41,6 +41,20 @@ In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr*
 ---
 
 ---
+
+## v1.3.0 (Dezember 2026) — Eine Wallet für alle Apps
+
+- **Zurück zur App:** Nach der Bestätigung führt ein Knopf „Zurück zu …“ angemeldet in die App, aus der man kam.
+- **Anmelden in fremden Spielen:** über ein eigenes Projekt, ohne Eintrag in der `.env` des Wallet-Betreibers.
+- **Einfache Anleitung zum Einbinden:** `/einbinden.html` mit fertigem Code zum Kopieren.
+- **Neuer Reiter „Apps“:** Betreiber tragen ihr Spiel selbst ein, Nutzer können Einträge melden, Admins sie ausblenden.
+- **Mintly Lab und IOTA Life Forms** nutzen jetzt dieselbe Wallet aus diesem Repository.
+
+### Upgrade-Hinweise für v1.3.0
+
+1. Mint-, Burn- und Signatur-Anfragen nimmt die Wallet nur noch von Apps in `ORANGE_TRUSTED_APPS` an. Eigene Apps dort vollständig eintragen.
+2. Die Datenbank wird beim ersten Start automatisch erweitert. Vorher ein Backup machen.
+3. Das Admin-Recht hat jetzt eine Wirkung: Es erlaubt, Einträge der App-Liste auszublenden. Prüfen mit `npm run admin -- list`.
 
 ## v1.2.5 (Dezember 2026) — Eigenes Login-Secret pro App, Admin-Bootstrap, kein Open Redirect, trust proxy, Security-Header, Härtung
 

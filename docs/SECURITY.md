@@ -1,12 +1,12 @@
 # Orange-Bar – Sicherheit
 
-Stand: **v1.2.5 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
+Stand: **v1.3.0 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
 und v1.2.5 behobenen Lücken, die **noch offenen** Punkte mit Anleitungen, Schritt-für-Schritt-
 Hilfen für Betreiber und eine Checkliste zusammen.
 
 ---
 
-## Für Nutzer (v1.2.5)
+## Für Nutzer (v1.3.0)
 
 Orange-Bar ist eine **Passkey-Wallet**: Dein Gerät bestätigt Zahlungen und sensible Schritte mit
 Gesicht, Fingerabdruck oder PIN — der Server speichert im Standard-Modus **keinen** Klartext-Seed.

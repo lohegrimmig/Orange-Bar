@@ -15,7 +15,7 @@
 
 👉 **Every wallet has the simple guide with ready-made code at `/einbinden.html`.** Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
-## Security – current release **v1.2.5** (December 2026)
+## Security – current release **v1.3.0** (December 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.
 
@@ -26,9 +26,9 @@ Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on 
 | **Games & payment links** | No redirect to arbitrary phishing URLs via `?pay`/`?verify` (v1.2.5) |
 | **Confirmation UI** | Harder to embed the wallet in a malicious site (security headers, v1.2.5) |
 | **Self-custody** | Enabling it requires a fresh passkey confirmation (v1.2.5) |
-| **Previously reported critical issues** | Fixed in v1.2.4/v1.2.5, covered by automated tests (166 unit, 39 E2E checks per mode) |
+| **Previously reported critical issues** | Fixed in v1.2.4/v1.2.5, covered by automated tests (193 unit, 56 E2E checks per mode) |
 
-**Plain-language summary:** [docs/SECURITY.md – For users](docs/SECURITY.md#für-nutzer-v125) (German) ·
+**Plain-language summary:** [docs/SECURITY.md – For users](docs/SECURITY.md#für-nutzer-v130) (German) ·
 **Full technical & operator guide:** [docs/SECURITY.md](docs/SECURITY.md).
 
 In the **installed wallet**, the version appears in the footer under **More** (and on the server at `/api/health`).
@@ -40,6 +40,20 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ---
 
 ---
+
+## v1.3.0 (December 2026) — One wallet for all apps
+
+- **Back to the app:** after confirming, a “Back to …” button returns you, signed in, to the app you came from.
+- **Sign-in for third-party games:** through their own project, without an entry in the wallet operator's `.env`.
+- **Simple embedding guide:** `/einbinden.html` with ready-made code to copy.
+- **New “Apps” tab:** operators add their game themselves, users can report entries, admins can hide them.
+- **Mintly Lab and IOTA Life Forms** now use the same wallet from this repository.
+
+### Upgrade notes for v1.3.0
+
+1. The wallet accepts mint, burn and signing requests only from apps in `ORANGE_TRUSTED_APPS`. List all your own apps there.
+2. The database is extended automatically on first start. Make a backup first.
+3. The admin right now has an effect: it allows hiding entries in the app list. Check with `npm run admin -- list`.
 
 ## v1.2.5 (December 2026) — Per-app login secrets, admin bootstrap, no open redirect, trust proxy, security headers, hardening
 
