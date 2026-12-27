@@ -13,7 +13,7 @@
 3. **Paste it** into your game's page and server. Done: players can sign in and pay with IOTA.
 4. **Get found, if you want:** tick a box on your project and your game appears in the wallet's **“Apps”** tab. Unticked it stays secret.
 
-👉 **Every wallet has the simple guide with ready-made code at `/einbinden.html`.** Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
+👉 **The simple guide with ready-made code is at [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** If you run your own wallet, it is there at `/einbinden.html`. Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
 ## Security – current release **v1.3.0** (December 2026)
 

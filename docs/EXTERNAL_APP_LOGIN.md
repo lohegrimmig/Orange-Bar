@@ -1,7 +1,7 @@
 # Externe Apps mit Orange-Bar anbinden
 
 > 🎮 **Du willst die Wallet in deine App oder dein Spiel einbauen?** Nimm die einfache Anleitung
-> mit fertigem Code: `https://<ORANGE-BAR-HOST>/einbinden.html`. Hier stehen die technischen Einzelheiten.
+> mit fertigem Code: `https://wallet.mintlylab.com/einbinden.html`. Hier stehen die technischen Einzelheiten.
 
 Orange-Bar kann als **Passkey-Wallet** für Drittanbieter-Apps dienen. Die App leitet den Nutzer zur Wallet weiter; nach **Passkey-Login** und **expliziter Bestätigung** im Banner kehrt der Nutzer mit signierten Query-Parametern zur App zurück.
 
@@ -17,9 +17,9 @@ Pflicht für den Login) und Projekt-ID und Secret notieren. Secret verloren: „
 **Spielseite:**
 
 ```html
-<script src="https://<ORANGE-BAR-HOST>/sdk/orange-bar-sdk.js"></script>
+<script src="https://wallet.mintlylab.com/sdk/orange-bar-sdk.js"></script>
 <script>
-  const ob = new OrangeBar('https://<ORANGE-BAR-HOST>', { projectId: 'proj_…' });
+  const ob = new OrangeBar('https://wallet.mintlylab.com', { projectId: 'proj_…' });
   const back = ob.checkLogin();               // nach der Rückkehr
   if (back?.code) fetch('/mein-login', {       // an den EIGENEN Server
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -32,7 +32,7 @@ Pflicht für den Login) und Projekt-ID und Secret notieren. Secret verloren: „
 **Server des Spiels** (Secret nie in die Spielseite einbauen):
 
 ```js
-const r = await fetch('https://<ORANGE-BAR-HOST>/api/app-login/token', {
+const r = await fetch('https://wallet.mintlylab.com/api/app-login/token', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ projectId: 'proj_…', secret: process.env.ORANGE_BAR_SECRET, code }),
 });
@@ -74,7 +74,7 @@ Reine **`main`-Deployments** folgen ab „Upstream-Ablauf“. Spiel-Forks: `cont
 ## 1. Redirect zur Wallet
 
 ```
-https://<ORANGE-BAR-HOST>/?app_login=1&api=<APP_API_BASE>&return=<APP_RETURN_URL>
+https://wallet.mintlylab.com/?app_login=1&api=<APP_API_BASE>&return=<APP_RETURN_URL>
 ```
 
 | Parameter | Beispiel | Regeln |
