@@ -648,3 +648,5 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .p-listing { margin-top: 14px; }
 .p-listing .toggle-row { font-weight: 700; }
+.project .btn-row { flex-wrap: wrap; }
+.project .btn-row > button { flex: 1 1 40%; }

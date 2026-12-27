@@ -599,6 +599,9 @@ console.log('\n— Fremdes Spiel —');
     await card.locator('.l-on').click();
     await card.locator('.p-listing').scrollIntoViewIfNeeded();
     await shot(ios.page, 'haekchen');
+    const outside = await card.evaluate((c) => [...c.querySelectorAll('button')]
+      .filter((b) => b.getBoundingClientRect().right > c.getBoundingClientRect().right).map((b) => b.textContent));
+    assert(!outside.length, `Knöpfe ragen aus der Karte: ${outside}`);
     await ios.page.waitForFunction((id) => [...document.querySelectorAll('.project')]
       .find((e) => e.textContent.includes(id))?.querySelector('.l-url').value, project.id);
     await card.locator('.l-desc').fill('<b>Bestes</b> Spiel');
