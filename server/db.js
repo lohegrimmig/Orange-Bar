@@ -469,6 +469,8 @@ export const updateProjectPolicy = db.prepare(`
     allowed_origins = @allowed_origins, enabled = @enabled, network = @network,
     age_policy = @age_policy
   WHERE id = @id AND barkeeper_id = @barkeeper_id`);
+export const updateProjectSecret = db.prepare(
+  'UPDATE projects SET secret_hash = ? WHERE id = ? AND barkeeper_id = ?');
 export const deleteProject = db.prepare('DELETE FROM projects WHERE id = ? AND barkeeper_id = ?');
 
 // Grant-Zählung & -Protokoll (pending zählt mit → race-sicher).

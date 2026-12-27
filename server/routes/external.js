@@ -14,6 +14,7 @@ import {
 import { getAddress, signPersonalMessageForUser, isSelfCustody } from '../wallet.js';
 import { requireAuth } from '../session.js';
 import { appLoginAttestation, setLoginParams } from '../lib/mintlyShopLink.js';
+import { checkProjectLogin, projectReturnUrl, issueLoginCode } from '../project-login.js';
 
 export const externalRouter = Router();
 externalRouter.use(requireAuth);
@@ -72,14 +73,24 @@ async function fetchMintlyChallenge(apiBase, address) {
 
 // Schritt 1: Mintly-Challenge holen + Passkey-Challenge erzeugen.
 externalRouter.post('/login/prepare', async (req, res) => {
-  const { appApiBase, appReturnUrl, mode } = req.body || {};
-  const check = validateAppRequest(appApiBase, appReturnUrl);
-  if (check.error) return res.status(403).json({ error: check.error });
+  const { appApiBase, appReturnUrl, mode, projectId, state } = req.body || {};
+  // Fremdes Spiel mit eigenem Projekt: Das Projekt entscheidet statt ORANGE_TRUSTED_APPS.
+  let check = {};
+  if (projectId) {
+    try {
+      checkProjectLogin({ projectId, returnUrl: appReturnUrl, state });
+    } catch (err) {
+      return res.status(err.status || 500).json({ error: err.message });
+    }
+  } else {
+    check = validateAppRequest(appApiBase, appReturnUrl);
+    if (check.error) return res.status(403).json({ error: check.error });
+  }
 
   const address = getAddress(req.user.id);
   if (!address) return res.status(404).json({ error: 'Kein Wallet vorhanden.' });
 
-  const flowMode = mode === 'payout' ? 'payout' : 'login';
+  const flowMode = projectId ? 'project' : mode === 'payout' ? 'payout' : 'login';
   let mintly;
   if (flowMode === 'login') {
     try {
@@ -110,6 +121,8 @@ externalRouter.post('/login/prepare', async (req, res) => {
       appApiBase: check.apiBase,
       address,
       mode: flowMode,
+      projectId,
+      state,
       nonce: mintly?.nonce ?? null,
       mintlyChallenge: mintly?.challenge ?? null,
     }),
@@ -164,6 +177,17 @@ externalRouter.post('/login/confirm', async (req, res) => {
 
   const payload = JSON.parse(row.payload || '{}');
   const { appReturnUrl, address, mode, nonce, mintlyChallenge } = payload;
+
+  if (mode === 'project') {
+    try {
+      // Erneut prüfen: Projekt oder Herkunft können inzwischen gesperrt sein.
+      const request = checkProjectLogin({ projectId: payload.projectId, returnUrl: appReturnUrl, state: payload.state });
+      const code = issueLoginCode({ projectId: request.project.id, userId: req.user.id, address });
+      return res.json({ ok: true, mode, redirect: projectReturnUrl(request, { ob_code: code }) });
+    } catch (err) {
+      return res.status(err.status || 500).json({ error: err.message });
+    }
+  }
 
   if (mode === 'payout') {
     return res.json({

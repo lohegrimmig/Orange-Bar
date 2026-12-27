@@ -633,6 +633,7 @@ All options are environment variables, see [`.env.example`](.env.example):
 | `GET /api/wallet/custody` · `POST …/custody/export/*` · `…/custody/enable` · `…/custody/enroll` | Self-custody: status, seed export, enable, enroll a device |
 | `POST /api/wallet/tx/build` · `/tx/submit` | Self-custody: build tx bytes · submit a client-signed tx |
 | `GET/POST /api/projects` · `PATCH/DELETE /api/projects/:id` | Manage Barkeeper projects |
+| `POST /api/projects/:id/secret` · `POST /api/app-login/token` | New project secret · redeem login code (third-party games, docs/EXTERNAL_APP_LOGIN.md 0) |
 | `POST /api/projects/claim-gas` | Draw gas from a project's station (bound to a payment request) |
 | `GET /api/projects/:id/grants` · `/:id/public` | Draw log · public project info |
 | `POST /api/pay/request` · `GET /api/pay/request/:id` | In-game payment requests (CORS-open, optionally project-bound) |

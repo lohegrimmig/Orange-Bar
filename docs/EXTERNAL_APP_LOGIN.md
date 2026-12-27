@@ -2,6 +2,57 @@
 
 Orange-Bar kann als **Passkey-Wallet** für Drittanbieter-Apps dienen. Die App leitet den Nutzer zur Wallet weiter; nach **Passkey-Login** und **expliziter Bestätigung** im Banner kehrt der Nutzer mit signierten Query-Parametern zur App zurück.
 
+## 0. Fremde Spiele: Login mit eigenem Projekt (ohne Server-Eintrag)
+
+Für alle Spiele, die nicht vom Betreiber der Wallet stammen. Der Betreiber muss nichts in die
+`.env` eintragen; Abschnitte 1–7 gelten nur für seine eigenen Apps.
+
+**Einrichten (Spielbetreiber):** In der Wallet unter **Mehr → Barkeeper** ein Projekt anlegen,
+unter „Erlaubte Herkünfte“ die Adresse des Spiels eintragen (z. B. `https://mein-spiel.example`,
+Pflicht für den Login) und Projekt-ID und Secret notieren. Secret verloren: „Neues Secret“.
+
+**Spielseite:**
+
+```html
+<script src="https://<ORANGE-BAR-HOST>/sdk/orange-bar-sdk.js"></script>
+<script>
+  const ob = new OrangeBar('https://<ORANGE-BAR-HOST>', { projectId: 'proj_…' });
+  const back = ob.checkLogin();               // nach der Rückkehr
+  if (back?.code) fetch('/mein-login', {       // an den EIGENEN Server
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: back.code }),
+  });
+  loginButton.onclick = () => ob.login();     // Spieler zur Wallet schicken
+</script>
+```
+
+**Server des Spiels** (Secret nie in die Spielseite einbauen):
+
+```js
+const r = await fetch('https://<ORANGE-BAR-HOST>/api/app-login/token', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ projectId: 'proj_…', secret: process.env.ORANGE_BAR_SECRET, code }),
+});
+if (!r.ok) throw new Error('Login fehlgeschlagen');
+const { address } = await r.json();           // geprüfte Wallet-Adresse → eigene Session anlegen
+```
+
+Danach funktionieren Zahlungen wie gewohnt mit `ob.requestPayment(…)`; jede bestätigt der
+Spieler mit seinem Passkey.
+
+| Regel | Warum |
+|---|---|
+| Rückkehr nur zu eingetragenen Herkünften, `https` Pflicht (außer `localhost`) | Kein offener Redirect; leere Liste sperrt den Login |
+| Code gilt 120 s, einmal, nur für dieses Projekt und nur mit Secret | Ein abgefangener Link reicht nicht |
+| `state` (macht das SDK) | Schutz vor untergeschobenen Logins |
+| Die Wallet zeigt die geprüfte Adresse und startet den Passkey erst nach einem Tipp | Projektnamen sind frei wählbar |
+
+Lehnt der Spieler ab, liefert `checkLogin()` `{ error: 'cancelled' }`. Nicht enthalten: Mint-,
+Burn- und Signatur-Anfragen; die bleiben freigegebenen Apps vorbehalten. Wer Projekte anlegen
+darf, regelt `ORANGE_BARKEEPER_MODE` (`open` = jedes Wallet-Konto).
+
+---
+
 ## Zwei Deployment-Varianten
 
 | | **Upstream** (`main`) | **ILF-Wallet-Fork** (z. B. `wallet.mintlylab.com`) |

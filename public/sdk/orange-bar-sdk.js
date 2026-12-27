@@ -125,6 +125,46 @@
     }
 
     /**
+     * Spieler per Orange-Bar anmelden (für jedes Spiel mit eigenem Projekt). Die Adresse
+     * des Spiels muss im Projekt unter „Erlaubte Herkünfte“ stehen. Navigiert zur Wallet;
+     * nach der Rückkehr checkLogin() aufrufen.
+     * @param {object} [opts]
+     * @param {string} [opts.returnUrl] Rückkehrziel (Standard: aktuelle Seite).
+     */
+    login({ returnUrl } = {}) {
+      if (!this.projectId) throw new Error('OrangeBar: projectId fehlt.');
+      const state = Array.from(global.crypto.getRandomValues(new Uint8Array(16)),
+        (b) => b.toString(16).padStart(2, '0')).join('');
+      window.sessionStorage.setItem('ob_login_state', state);
+      window.location.href = `${this.baseUrl}/?${new URLSearchParams({
+        app_login: '1', project: this.projectId, return: returnUrl || window.location.href, state,
+      })}`;
+    }
+
+    /**
+     * Beim Laden der Spielseite aufrufen. Räumt die URL auf.
+     * @returns {null|{code: string}|{error: 'cancelled'|'state'}}
+     *   code: an den EIGENEN Server schicken, der ihn mit dem Projekt-Secret bei
+     *   POST /api/app-login/token einlöst (120 s gültig, einmal benutzbar).
+     */
+    checkLogin() {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('ob_code');
+      const error = params.get('ob_error');
+      if (params.get('ob_login') !== '1' || (!code && !error)) return null;
+      const state = params.get('ob_state');
+      const expected = window.sessionStorage.getItem('ob_login_state');
+      window.sessionStorage.removeItem('ob_login_state');
+      for (const k of ['ob_login', 'ob_code', 'ob_error', 'ob_state']) params.delete(k);
+      const query = params.toString();
+      window.history.replaceState({}, '', window.location.pathname
+        + (query ? `?${query}` : '') + window.location.hash);
+      // Ohne passenden state stammt der Link nicht aus diesem Browser (untergeschobener Login).
+      if (!expected || state !== expected) return { error: 'state' };
+      return code ? { code } : { error: 'cancelled' };
+    }
+
+    /**
      * Zur Orange-Bar navigieren, um die Wallet mit einer externen App zu verknüpfen
      * (Passkey-Bestätigung). `api` und `returnUrl` müssen auf der Orange-Bar-Instanz
      * in ORANGE_TRUSTED_APPS freigeschaltet sein.

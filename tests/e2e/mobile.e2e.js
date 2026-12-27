@@ -99,7 +99,7 @@ const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 // ---------- Zwei fremde Apps: eine freigegeben, eine nicht ----------
 const LOGIN_SECRET = 'e2e-login-secret-'.padEnd(40, 'x');
 const OWNER_MESSAGE = 'ilf.action.sign.v1 e2e';
-async function startApp() {
+async function startApp(page = '<!doctype html><title>App</title>') {
   const calls = [];
   const srv = createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
@@ -107,7 +107,7 @@ async function startApp() {
     res.setHeader('Access-Control-Allow-Origin', '*');
     if (!pathname.startsWith('/api/')) {
       res.setHeader('Content-Type', 'text/html');
-      return res.end('<!doctype html><title>App</title>');
+      return res.end(page);
     }
     res.setHeader('Content-Type', 'application/json');
     if (pathname === '/api/auth/wallet/challenge') return res.end(JSON.stringify({ challenge: 'Login N1', nonce: 'N1' }));
@@ -125,6 +125,8 @@ async function startApp() {
 }
 const friendApp = await startApp();
 const evilApp = await startApp();
+// Fremdes Spiel: nutzt nur SDK + eigenes Projekt, steht in keiner Server-Einstellung.
+const strangerGame = await startApp(`<!doctype html><title>Spiel</title><script src="${BASE}/sdk/orange-bar-sdk.js"></script>`);
 
 // ---------- Server starten ----------
 const dataDir = mkdtempSync(join(tmpdir(), 'ob-e2e-'));
@@ -442,6 +444,79 @@ const ios = await newDevice(DEVICES.iphone);
     await page.waitForFunction(() => document.querySelectorAll('#cred-list .cred-item').length === 1,
       { timeout: 15000 });
   });
+}
+
+// ---------- Fremdes Spiel: Login über ein Projekt, ohne Server-Eintrag ----------
+console.log('\n— Fremdes Spiel —');
+{
+  const { project, secret } = await ios.page.evaluate(async (origin) => (await fetch('/api/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Mintly Lab', allowedOrigins: [origin] }),
+  })).json(), strangerGame.origin);
+  const redeem = (body) => fetch(`${BASE}/api/app-login/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId: project.id, secret, ...body }),
+  });
+  const { page } = await newDevice(DEVICES.iphone);
+  page.setDefaultTimeout(10000);
+  const startLogin = async () => {
+    await page.goto(`${strangerGame.origin}/spiel?level=3`);
+    await page.evaluate(([base, projectId]) => { new window.OrangeBar(base, { projectId }).login(); }, [BASE, project.id]);
+    await page.waitForURL((u) => u.origin === BASE);
+  };
+  const backInGame = async () => {
+    await page.waitForURL((u) => u.origin === strangerGame.origin);
+    return page.evaluate((base) => new window.OrangeBar(base).checkLogin(), BASE);
+  };
+
+  await check('Neuer Spieler: Wallet anlegen, bestätigen, angemeldet zurück im Spiel', async () => {
+    await startLogin();
+    await page.waitForSelector('#view-auth:not(.hidden)');
+    await page.fill('#username', 'fremdspieler');
+    await page.click('#btn-register');
+    await page.waitForSelector('#btn-app-login');
+    const text = await page.textContent('#app-login-banner');
+    assert(text.includes(new URL(strangerGame.origin).host), 'geprüfte Adresse fehlt');
+    await page.waitForTimeout(500);
+    assert(new URL(page.url()).origin === BASE, 'Passkey ohne Tipp gestartet');
+    await shot(page, 'iphone-11-fremdes-spiel');
+    const { address } = await page.evaluate(async () => (await fetch('/api/auth/me')).json());
+    await page.click('#btn-app-login');
+    const back = await backInGame();
+    assert(back?.code, JSON.stringify(back));
+    assert(page.url() === `${strangerGame.origin}/spiel?level=3`, `URL nicht aufgeräumt: ${page.url()}`);
+    assert((await redeem({ code: back.code, secret: 'falsch' })).status === 401, 'falsches Secret akzeptiert');
+    const ok = await redeem({ code: back.code });
+    assert(ok.status === 200 && (await ok.json()).address === address, 'falsche Adresse');
+    assert((await redeem({ code: back.code })).status === 400, 'Code zweimal benutzbar');
+  });
+
+  await check('Ablehnen führt ohne Anmeldung zurück ins Spiel', async () => {
+    await startLogin();
+    await page.click('#btn-app-login-cancel');
+    const back = await backInGame();
+    assert(back?.error === 'cancelled' && !back.code, JSON.stringify(back));
+  });
+
+  await check('Sicherheit: untergeschobener Login-Link wird vom SDK verworfen', async () => {
+    await page.goto(`${strangerGame.origin}/?ob_login=1&ob_code=fremd&ob_state=${'x'.repeat(32)}`);
+    const back = await page.evaluate((base) => new window.OrangeBar(base).checkLogin(), BASE);
+    assert(back?.error === 'state', JSON.stringify(back));
+  });
+
+  await check('Sicherheit: nicht eingetragene Adresse bekommt keinen Login-Button', async () => {
+    await page.goto(`${BASE}/?${new URLSearchParams({
+      app_login: '1', project: project.id, return: `${evilApp.origin}/`, state: 'x'.repeat(32),
+    })}`);
+    await page.waitForSelector('#btn-app-login-cancel');
+    assert((await page.$('#btn-app-login')) === null, 'Login-Button angezeigt');
+    await page.click('#btn-app-login-cancel');
+    await page.waitForTimeout(300);
+    assert(new URL(page.url()).origin === BASE, `weitergeleitet nach ${page.url()}`);
+  });
+  await page.context().close();
+  // Spätere Tests arbeiten mit dem ersten Projekt des Kontos.
+  await ios.page.evaluate((id) => fetch(`/api/projects/${id}`, { method: 'DELETE' }), project.id);
 }
 
 // Konto für „Andere Apps“ – hier angelegt, weil später das Rate-Limit greift.
@@ -920,6 +995,7 @@ await browser.close();
 server.kill();
 friendApp.close();
 evilApp.close();
+strangerGame.close();
 
 console.log(`\n${'='.repeat(52)}\nE2E-Ergebnis: ${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);

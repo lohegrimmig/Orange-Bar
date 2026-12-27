@@ -1569,7 +1569,8 @@ function renderProject(p) {
     <div class="field"><label data-i18n="bk.maxper">Max. Bezüge pro Nutzer</label>
       <input class="p-max" type="number" min="0" max="1000" step="1" /></div>
     <div class="field"><label data-i18n="bk.origins">Erlaubte Herkünfte (eine pro Zeile, leer = alle)</label>
-      <textarea class="p-origins" rows="2"></textarea></div>
+      <textarea class="p-origins" rows="2"></textarea>
+      <p class="muted small" data-i18n="bk.loginOrigins">Für den Login muss die Adresse deines Spiels hier stehen.</p></div>
     <div class="field"><label data-i18n="bk.agePolicy">Altersbeschränkung <span class="badge">Demo</span></label>
       <select class="select p-age">
         <option value="0" data-i18n="bk.ageOff">Aus</option>
@@ -1583,6 +1584,7 @@ function renderProject(p) {
     <div class="btn-row">
       <button class="primary p-save" data-i18n="bk.save">Speichern</button>
       <button class="secondary p-log" data-i18n="bk.log">Protokoll</button>
+      <button class="secondary p-secret" data-i18n="bk.newSecret">Neues Secret</button>
       <button class="danger p-del" data-i18n="bk.delete">Löschen</button>
     </div>
     <div class="p-grants small muted"></div>
@@ -1640,6 +1642,13 @@ function renderProject(p) {
         ? grants.map((g) => `${g.username}: ${fmtIota(g.amount)} · ${g.status}`).join('<br>')
         : t('bk.nolog');
     } catch (err) { box.textContent = err.message; }
+  });
+  el.querySelector('.p-secret').addEventListener('click', async () => {
+    if (!confirm(t('bk.newSecretConfirm'))) return;
+    try {
+      const r = await api(`/api/projects/${encodeURIComponent(p.id)}/secret`, {});
+      alert(`${t('bk.secretonce')}\n\nProject-ID: ${p.id}\nSecret: ${r.secret}`);
+    } catch (err) { setMsg(pmsg, err.message); }
   });
   el.querySelector('.p-del').addEventListener('click', async () => {
     if (!confirm(t('bk.delconfirm'))) return;
@@ -3504,8 +3513,10 @@ function readAppLoginFromUrl() {
     return: retParam,
     api: apiParam,
     mode: params.get('mode') === 'payout' ? 'payout' : 'login',
+    project: params.get('project'),
+    state: params.get('state'),
   };
-  if (!cfg.return || !cfg.api) return null;
+  if (!cfg.return || !(cfg.api || cfg.project)) return null;
   sessionStorage.setItem('ob_app_login', JSON.stringify(cfg));
   sessionStorage.setItem(NFT_EMBED_KEY, '1');
   history.replaceState({}, '', location.pathname);
@@ -3584,10 +3595,51 @@ function appLoginPrivacyHtml(mode) {
     .join('');
 }
 
+/**
+ * Fremdes Spiel mit eigenem Projekt. Der Projektname ist frei wählbar, darum steht die
+ * geprüfte Adresse groß im Titel, und der Passkey startet erst nach einem Tipp.
+ */
+async function showProjectLogin(cfg, banner) {
+  const close = () => {
+    clearAppLoginCfg();
+    show(banner, false);
+  };
+  let info = null;
+  let error = '';
+  try {
+    info = await api(`/api/app-login/info?${new URLSearchParams({
+      project: cfg.project, return: cfg.return, state: cfg.state || '',
+    })}`);
+  } catch (err) { error = err.message; }
+  if (loadAppLoginCfg() !== cfg) return;
+
+  banner.innerHTML = `🔐 <strong>${escHtml(info ? appReturnText('title', info.host) : t('app.login'))}</strong>
+    ${info ? `<p class="small" style="margin:0.5rem 0 0">${t('app.projectName')}: <strong>${escHtml(info.name)}</strong></p>
+    <p class="muted small" style="margin:0.5rem 0 0;line-height:1.45">${t('app.projectPrivacy')}</p>
+    <p class="muted small" style="margin:0.5rem 0 0;line-height:1.45">${t('app.projectCheck')}</p>` : ''}
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      ${info ? `<button id="btn-app-login" class="primary">${escHtml(appReturnText('go', info.host))}</button>` : ''}
+      <button id="btn-app-login-cancel" class="secondary">${t('pay.reject')}</button>
+    </div>
+    <p id="app-login-msg" class="msg" role="status"></p>`;
+  if (error) setMsg($('#app-login-msg'), error);
+  show(banner, true);
+  setAppLoginFocusMode(true);
+  $('#btn-app-login-cancel').addEventListener('click', () => {
+    close();
+    if (info) location.href = info.cancelUrl; // vom Server geprüft
+  });
+  $('#btn-app-login')?.addEventListener('click', () => void confirmAppLogin());
+}
+
 function maybeShowAppLoginBanner() {
   const cfg = loadAppLoginCfg();
   const banner = $('#app-login-banner');
   if (!cfg || !banner) return;
+  if (cfg.project) {
+    void showProjectLogin(cfg, banner);
+    return;
+  }
 
   const name = appReturnName(cfg);
   const title = cfg.mode === 'payout'
@@ -3632,6 +3684,8 @@ async function confirmAppLogin(fromAuto) {
       appApiBase: cfg.api,
       appReturnUrl: cfg.return,
       mode: cfg.mode,
+      projectId: cfg.project || undefined,
+      state: cfg.state || undefined,
     });
     const assertion = await getPasskeyAssertion(prep.options);
     const done = await api('/api/auth/external/login/confirm', {

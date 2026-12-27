@@ -7,10 +7,11 @@ import { config } from './config.js';
 import { encrypt, decrypt } from './crypto.js';
 import { createStationWallet, sendFromSecret, getAddress } from './wallet.js';
 import {
-  db, insertProject, getProject, getProjectsByBarkeeper, updateProjectPolicy, deleteProject,
+  db, insertProject, getProject, getProjectsByBarkeeper, updateProjectPolicy, updateProjectSecret, deleteProject,
   countProjectGrantsForUser, insertProjectGrant, updateProjectGrant, now,
 } from './db.js';
 
+const newSecret = () => 'obk_' + randomBytes(24).toString('base64url');
 const hashSecret = (s) => createHash('sha256').update(s).digest('hex');
 
 /** Normalisiert eine Origin auf "scheme://host[:port]" (ohne Pfad). */
@@ -27,7 +28,7 @@ export function normalizeOrigin(value) {
 export function createProject(barkeeperId, { name, network, allowedOrigins }) {
   const net = config.iotaNetworks.includes(network) ? network : config.iotaNetwork;
   const station = createStationWallet();
-  const secret = 'obk_' + randomBytes(24).toString('base64url');
+  const secret = newSecret();
   const id = 'proj_' + randomBytes(9).toString('base64url');
   const origins = (Array.isArray(allowedOrigins) ? allowedOrigins : [])
     .map(normalizeOrigin).filter(Boolean).slice(0, 20);
@@ -88,6 +89,12 @@ export function updatePolicy(barkeeperId, id, patch) {
     age_policy: agePolicy,
   });
   return publicProject(getProject.get(id));
+}
+
+/** Neues Secret ausstellen (altes gilt sofort nicht mehr). Klartext nur in der Rückgabe. */
+export function rotateProjectSecret(barkeeperId, id) {
+  const secret = newSecret();
+  return updateProjectSecret.run(hashSecret(secret), id, barkeeperId).changes ? secret : null;
 }
 
 export function removeProject(barkeeperId, id) {

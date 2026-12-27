@@ -421,7 +421,7 @@
             Als Barkeeper betreibst du eine eigene Gas Station und legst fest, wie oft ein
             Nutzer daraus Gas beziehen darf.</p>
           <p class="muted small" data-i18n="bk.instanceHint">Projekt-ID und SDK-baseUrl gelten nur auf dieser Orange-Bar-Installation.</p>
-          <p class="muted small" data-i18n="bk.secretNote">Das Projekt-Secret wird nur einmal angezeigt. Die Einbindung im Spiel nutzt die Projekt-ID; optional kann das Secret später für serverseitige APIs genutzt werden.</p>
+          <p class="muted small" data-i18n="bk.secretNote">Das Projekt-Secret wird nur einmal angezeigt. Das Spiel nutzt die Projekt-ID; das Secret braucht der Server deines Spiels für den Login. Nie in die Spielseite einbauen.</p>
           <div id="project-list" class="project-list"></div>
           <button id="btn-new-project" class="secondary" data-i18n="bk.new">＋ Neues Projekt erstellen</button>
           <div id="new-project-form" class="totp-setup hidden">
@@ -436,6 +436,7 @@
             <div class="field">
               <label for="np-origins" data-i18n="bk.origins">Erlaubte Herkünfte (eine pro Zeile, leer = alle)</label>
               <textarea id="np-origins" rows="2" placeholder="https://mein-spiel.example"></textarea>
+              <p class="muted small" data-i18n="bk.loginOrigins">Für den Login muss die Adresse deines Spiels hier stehen.</p>
             </div>
             <button id="btn-create-project" class="primary" data-i18n="bk.create">Projekt anlegen</button>
           </div>

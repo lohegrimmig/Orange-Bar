@@ -8,7 +8,7 @@ import {
   getProject, getPayRequest, listProjectGrants,
 } from '../db.js';
 import {
-  createProject, listProjects, updatePolicy, removeProject,
+  createProject, listProjects, updatePolicy, rotateProjectSecret, removeProject,
   publicProject, claimGas,
 } from '../projects.js';
 import { getBalance } from '../wallet.js';
@@ -92,6 +92,13 @@ projectsRouter.patch('/:id', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Neues Secret (verloren oder bekannt geworden). Wird nur EINMAL zurückgegeben.
+projectsRouter.post('/:id/secret', (req, res) => {
+  const secret = rotateProjectSecret(req.user.id, req.params.id);
+  if (!secret) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
+  res.json({ ok: true, secret });
 });
 
 // Projekt löschen.
