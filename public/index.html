@@ -203,6 +203,15 @@
               </div>
             </div>
           </div>
+          <button type="button" id="btn-nft-pick" class="secondary hidden" data-i18n="nft.pickStart">Mehrere vernichten …</button>
+          <div id="nft-pick-bar" class="nft-pick-bar hidden">
+            <p id="nft-pick-count" class="small" role="status"></p>
+            <div class="btn-row">
+              <button type="button" id="btn-nft-pick-all" class="secondary" data-i18n="nft.pickAll">Alle markieren</button>
+              <button type="button" id="btn-nft-pick-cancel" class="secondary" data-i18n="net.cancel">Abbrechen</button>
+            </div>
+            <button type="button" id="btn-nft-pick-burn" class="danger" data-i18n="nft.pickBurn">Markierte vernichten</button>
+          </div>
           <div id="nft-list" class="nft-list-root"><p class="muted small" data-i18n="common.loadingNfts">Lade NFTs …</p></div>
           <button type="button" id="btn-nft-more" class="secondary hidden" data-i18n="nft.loadMore">Weitere NFTs laden</button>
           <p id="nft-load-hint" class="muted small hidden" role="status"></p>

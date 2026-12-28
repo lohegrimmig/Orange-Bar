@@ -18,7 +18,7 @@ import {
 import {
   getAddress, getBalance, getOwnedObjects, getActivity,
   sendIota, sendObject, executePreparedTransaction, signOwnerPersonalMessage,
-  isValidAddress, NANOS_PER_IOTA,
+  isValidAddress, isBurnList, BURN_ADDRESS, NANOS_PER_IOTA,
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
   buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
   initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
@@ -127,7 +127,7 @@ walletRouter.get('/activity', async (req, res) => {
 });
 
 // ---------- Transaktion vorbereiten (nur Custodial-Modus) ----------
-// body: { kind: 'iota'|'nft'|'programmable'|'marketplace'|'owner_sign', … }
+// body: { kind: 'iota'|'nft'|'burn'|'programmable'|'marketplace'|'owner_sign', … }
 walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
   const { kind, to, amountNanos, objectId, payRequestId, txBytesB64, mintOrderId } = req.body || {};
   const network = paymentNetwork(req, payRequestId);
@@ -163,8 +163,12 @@ walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
       return res.status(400).json({ error: 'Ungültige Objekt-ID.' });
     }
     tx = { kind, to, objectId, network };
+  } else if (kind === 'burn') {
+    const { objectIds } = req.body;
+    if (!isBurnList(objectIds) || payRequestId) return badBurnList(res);
+    tx = { kind, to: BURN_ADDRESS, objectIds, network };
   } else {
-    return res.status(400).json({ error: "kind muss 'iota', 'nft', 'programmable', 'marketplace' oder 'owner_sign' sein." });
+    return res.status(400).json({ error: "kind muss 'iota', 'nft', 'burn', 'programmable', 'marketplace' oder 'owner_sign' sein." });
   }
   if (payRequestId && kind !== 'programmable' && kind !== 'marketplace' && kind !== 'owner_sign') {
     const pr = getPayRequest.get(String(payRequestId));
@@ -254,7 +258,7 @@ walletRouter.post('/tx/confirm', custodialOnly, async (req, res) => {
         ? await signOwnerPersonalMessage(req.user.id, tx.messageB64)
         : tx.kind === 'iota'
           ? await sendIota(tx.network, req.user.id, tx.to, tx.amountNanos)
-          : await sendObject(tx.network, req.user.id, tx.objectId, tx.to);
+          : await sendObject(tx.network, req.user.id, tx.objectIds || tx.objectId, tx.to);
     if (tx.payRequestId) {
       updatePayRequestStatus.run(
         payRequestStatusFromChain(result.status, result.digest),
@@ -406,6 +410,10 @@ const insufficientFunds = (res) => res.status(400).json({
   code: 'insufficient-balance',
 });
 
+const badBurnList = (res) => res.status(400).json({
+  error: 'Bitte 1 bis 50 verschiedene NFTs auswählen.', code: 'burn-list',
+});
+
 const notSelfCustody = (res) => res.status(400).json({
   error: 'Kein Self-Custody-Wallet – dieses Konto stammt noch aus dem Custodial-Modus. Bitte unter Mehr → Sicherheit auf Self-Custody umstellen.',
   code: 'not-self-custody',
@@ -414,7 +422,9 @@ const notSelfCustody = (res) => res.status(400).json({
 // Tx-Bytes bauen, die der Client selbst signiert (Self-Custody / Non-Custodial).
 walletRouter.post('/tx/build', async (req, res) => {
   if (!isSelfCustody(req.user.id)) return notSelfCustody(res);
-  const { to, amountNanos, objectId, payRequestId } = req.body || {};
+  const { to, amountNanos, objectId, objectIds, payRequestId } = req.body || {};
+  // Mehrere NFTs auf einmal gibt es nur zum Vernichten; das Ziel legt der Server fest.
+  if (objectIds !== undefined && (!isBurnList(objectIds) || objectId || payRequestId)) return badBurnList(res);
   const network = paymentNetwork(req, payRequestId);
   let txMeta = null;
   let pr = null;
@@ -429,6 +439,10 @@ walletRouter.post('/tx/build', async (req, res) => {
     txMeta = { payRequestId: pr.id, payOrigin: pr.origin };
   }
   try {
+    if (objectIds) {
+      const txBytesB64 = await buildObjectTransferBytes(network, getAddress(req.user.id), objectIds, BURN_ADDRESS);
+      return res.json({ txBytesB64, tx: { kind: 'burn', to: BURN_ADDRESS, objectIds, network } });
+    }
     if (objectId) {
       if (!/^0x[0-9a-fA-F]+$/.test(String(objectId))) {
         return res.status(400).json({ error: 'Ungültige Objekt-ID.' });
