@@ -12,7 +12,7 @@ process.env.ORANGE_CUSTODIAL_MODE = '1';
 delete process.env.ORANGE_BARKEEPER_MODE;
 
 const {
-  createWalletForUser, loadKeypair, getAddress, isValidAddress,
+  createWalletForUser, loadKeypair, getAddress, isValidAddress, isBurnList,
   payRequestStatusFromChain, txStatusFromResponse,
   collectionHintFromObject, displayFromObject,
 } = await freshImport('server/wallet.js');
@@ -26,6 +26,18 @@ test('Wallet wird erzeugt und Keypair lässt sich wieder laden', () => {
 
   const keypair = loadKeypair('user-1');
   assert.equal(keypair.getPublicKey().toIotaAddress(), address);
+});
+
+test('isBurnList: 1–50 verschiedene vollständige Objekt-IDs', () => {
+  const id = (n) => '0x' + n.toString(16).padStart(64, 'a');
+  const many = (n) => Array.from({ length: n }, (_, i) => id(i));
+  assert.equal(isBurnList(many(1)), true);
+  assert.equal(isBurnList(many(50)), true);
+  assert.equal(isBurnList(many(51)), false);
+  assert.equal(isBurnList([]), false);
+  assert.equal(isBurnList(id(1)), false);
+  assert.equal(isBurnList([id(1), id(1).toUpperCase().replace('0X', '0x')]), false);
+  assert.equal(isBurnList(['0x12']), false);
 });
 
 test('isValidAddress erkennt gültige und ungültige Adressen', () => {

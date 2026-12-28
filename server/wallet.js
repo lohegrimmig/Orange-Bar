@@ -234,12 +234,12 @@ export async function sendIota(network, userId, toAddress, amountNanos) {
   });
 }
 
-/** Überträgt ein Objekt (z. B. NFT) an eine Adresse. */
+/** Überträgt ein Objekt (z. B. NFT) oder mehrere (Array) an eine Adresse. */
 export async function sendObject(network, userId, objectId, toAddress) {
   const keypair = loadKeypair(userId);
   if (!keypair) throw new Error('Kein Wallet für diesen Nutzer.');
   return executeTransfer(network, keypair, (tx) => {
-    tx.transferObjects([tx.object(objectId)], toAddress);
+    tx.transferObjects([objectId].flat().map((id) => tx.object(id)), toAddress);
   });
 }
 
@@ -247,6 +247,16 @@ export async function sendObject(network, userId, objectId, toAddress) {
 export function isInsufficientFundsError(err) {
   const msg = String(err?.message || err || '');
   return /no valid gas coins|insufficient(?:coin)?balance|insufficient gas|insufficient funds|gasbalancetoolow|balance of gas object .* is lower/i.test(msg);
+}
+
+export const BURN_ADDRESS = `0x${'0'.repeat(64)}`;
+export const MAX_BURN_OBJECTS = 50;
+
+/** Liste zum gemeinsamen Vernichten: 1–50 verschiedene, vollständige Objekt-IDs. */
+export function isBurnList(ids) {
+  return Array.isArray(ids) && ids.length >= 1 && ids.length <= MAX_BURN_OBJECTS
+    && ids.every(isValidAddress)
+    && new Set(ids.map((id) => id.toLowerCase())).size === ids.length;
 }
 
 /** Grobe Plausibilitätsprüfung einer IOTA-Adresse (0x + 64 Hex-Zeichen). */
@@ -331,12 +341,12 @@ export async function buildTransferBytes(network, sender, toAddress, amountNanos
   return toBase64(bytes);
 }
 
-/** Baut die zu signierenden Tx-Bytes für einen NFT-/Objekt-Transfer. */
+/** Baut die zu signierenden Tx-Bytes für einen NFT-/Objekt-Transfer (eine ID oder Array). */
 export async function buildObjectTransferBytes(network, sender, objectId, toAddress) {
   const client = getClient(network);
   const tx = new Transaction();
   tx.setSender(sender);
-  tx.transferObjects([tx.object(objectId)], toAddress);
+  tx.transferObjects([objectId].flat().map((id) => tx.object(id)), toAddress);
   const bytes = await tx.build({ client });
   return toBase64(bytes);
 }

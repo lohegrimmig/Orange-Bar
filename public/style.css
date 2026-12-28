@@ -663,3 +663,13 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Solange eine App etwas anfragt, gibt es nur IOTA: Zahlungen gehen nicht mit NFTs. */
 #pay-banner:not(.hidden) ~ #send-kind-seg, #pay-banner:not(.hidden) ~ #send-nft-block { display: none !important; }
 #pay-banner:not(.hidden) ~ #send-iota-block { display: block !important; }
+
+/* ---------- Mehrere NFTs vernichten ---------- */
+.nft-pick-bar { position: sticky; top: 62px; z-index: 5; margin: 12px 0; padding: 12px; border-radius: 14px; border: 1px solid rgba(255, 107, 107, 0.35); background: #1c1412; }
+.nft-pick-bar p { margin: 0 0 8px; }
+.nft-pick-bar button { margin: 0; padding: 9px 10px; font-size: 0.86rem; }
+.nft-pick-bar > button { width: 100%; margin-top: 8px; }
+.nft-pick-bar .btn-row { display: flex; gap: 8px; }
+.nft-pick-bar .btn-row button { flex: 1; min-width: 0; }
+.nft.pick, .creature-chip.pick { position: relative; outline: 2px solid var(--err); }
+.nft.pick::after, .creature-chip.pick::after { content: '✕'; position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; background: var(--err); color: #1c1412; font-weight: 700; font-size: 0.8rem; }

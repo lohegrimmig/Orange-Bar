@@ -1054,6 +1054,64 @@ console.log('\n— Andere Apps —');
     submitted.length = 0;
   });
 
+  await check('Mehrere NFTs vernichten: nur sichtbare, nur nach Rückfrage, Startseite zeigt alle Seiten', async () => {
+    const pkg = (c) => '0x' + c.repeat(64);
+    const nft = (i, name, p) => ({ objectId: '0x' + i.toString(16).padStart(64, 'b'), type: `${pkg(p)}::figuren::CreatureNFT`, display: { name }, collectionHint: 'Figuren' });
+    let old = Array.from({ length: 50 }, (_, i) => nft(i, `Alt ${i}`, 'c'));
+    const fresh = [nft(100, 'Neu A', 'd'), nft(101, 'Neu B', 'd')];
+    const path = E2E_CUSTODIAL && await page.evaluate(async () => !(await (await fetch('/api/wallet/custody')).json()).selfCustody)
+      ? '**/api/wallet/tx/prepare' : '**/api/wallet/tx/build';
+    const built = [];
+    await page.route('**/api/wallet/nfts*', (r) => r.fulfill({ json: r.request().url().includes('cursor=')
+      ? { objects: fresh, nextCursor: null } : { objects: old, nextCursor: 'seite2' } }));
+    await page.route(path, (r) => {
+      const body = r.request().postDataJSON();
+      built.push(body);
+      old = old.filter((n) => !body.objectIds.includes(n.objectId));
+      return r.fulfill({ json: { txBytesB64: Buffer.alloc(64, 7).toString('base64'), tx: { kind: 'burn', ...body } } });
+    });
+    await page.goto('/');
+    await page.locator('#home-creature-row .creature-chip', { hasText: 'Neu B' }).waitFor();
+
+    await page.click('.nav-btn[data-goto="nfts"]');
+    await page.click('#btn-nft-pick');
+    const chip = (name) => page.locator('#nft-list .creature-chip', { has: page.getByText(name, { exact: true }) });
+    await chip('Neu A').click();
+    assert(await page.isHidden('#nft-send-form'), 'Senden-Formular im Markier-Modus sichtbar');
+    const labels = await page.locator('#nft-collection option').allTextContents();
+    assert(new Set(labels).size === 3, `Sammlungen nicht unterscheidbar: ${labels}`);
+    await page.selectOption('#nft-collection', `${pkg('c')}::figuren`);
+    assert(await page.isDisabled('#btn-nft-pick-burn'), 'ausgeblendetes NFT bleibt markiert');
+    await page.click('#btn-nft-pick-all');
+    await chip('Alt 7').click(); // wieder abwählen
+    assert(await page.locator('#nft-list .pick').count() === 49, 'falsche Markierung');
+    await page.locator('#nft-list .creature-chip').last().scrollIntoViewIfNeeded();
+    const covered = await page.evaluate(() => {
+      const b = document.querySelector('#nft-pick-count').getBoundingClientRect();
+      return !document.elementFromPoint(b.left + 5, b.top + 3)?.closest('#nft-pick-bar');
+    });
+    assert(!covered, 'Markier-Leiste liegt unter der Kopfzeile');
+    await shot(page, 'nft-mehrere');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `NFTs ${overflow}px zu breit`);
+
+    let asked = '';
+    page.once('dialog', (d) => { asked = d.message(); void d.dismiss(); });
+    await page.click('#btn-nft-pick-burn');
+    assert(asked.includes('49') && !built.length, `ohne Rückfrage vernichtet: ${asked}`);
+    page.once('dialog', (d) => void d.accept());
+    await page.click('#btn-nft-pick-burn');
+    await page.locator('#nft-msg', { hasText: '49' }).waitFor();
+    const keep = [7, 100, 101].map((i) => nft(i, '', 'c').objectId);
+    assert(built.length === 1 && built[0].objectIds.length === 49 && !built[0].to && !built[0].objectIds.some((id) => keep.includes(id)), JSON.stringify(built).slice(0, 300));
+    await chip('Alt 8').waitFor({ state: 'detached' });
+    await page.selectOption('#nft-collection', '');
+    assert(await chip('Alt 7').isVisible() && await chip('Neu A').isVisible(), 'behaltene NFTs fehlen');
+    await page.unroute('**/api/wallet/nfts*');
+    await page.unroute(path);
+    submitted.length = 0;
+  });
+
   await check('App-Login: Passkey bestätigen und angemeldet zurück zur App', async () => {
     await page.goto(q({ app_login: '1', api: `${friendApp.origin}/api`, return: `${friendApp.origin}/spiel` }));
     await waitForApp();
