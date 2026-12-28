@@ -675,6 +675,9 @@ async function switchNetwork(network) {
     toast(`${t('set.network')}: ${network}`);
     buzz();
     $('#balance').classList.add('skeleton');
+    selectedNft = null; // gehört zum vorigen Netzwerk
+    resetNftBurn();
+    loadNfts();
     refreshHome();
   } catch (err) {
     toast(err.message);
@@ -740,7 +743,9 @@ async function signAndSubmitSelfCustody(buildBody, msgEl) {
 }
 
 // ---------- NFTs ----------
+const BURN_ADDRESS = `0x${'0'.repeat(64)}`;
 let selectedNft = null;
+let sendKind = 'iota';
 let nftObjects = [];
 let nftNextCursor = null;
 let nftFetchBusy = false;
@@ -811,6 +816,56 @@ function nftSafeImageUrl(object) {
   return /^https?:\/\//i.test(url) ? url : '';
 }
 
+/** Häkchen „Burn-Adresse“: füllt und sperrt das Adressfeld, beim Abwählen kommt die alte Adresse zurück. */
+function syncNftBurn(scope) {
+  const to = $(`#${scope}-to`);
+  const on = $(`#${scope}-burn`).checked;
+  if (on !== to.readOnly) {
+    if (on) to.dataset.before = to.value;
+    to.value = on ? BURN_ADDRESS : to.dataset.before || '';
+    to.readOnly = on;
+  }
+  show($(`#${scope}-burn-warn`), on);
+}
+
+/** Bei jeder neuen Auswahl zurücksetzen, damit das Häkchen nie für ein anderes NFT gilt. */
+function resetNftBurn() {
+  for (const scope of ['nft', 'send-nft']) {
+    $(`#${scope}-burn`).checked = false;
+    syncNftBurn(scope);
+  }
+}
+
+function selectNft(object) {
+  if (selectedNft?.objectId !== object.objectId) resetNftBurn();
+  selectedNft = object;
+}
+
+function setSendKind(kind) {
+  sendKind = kind;
+  $$('#send-kind-seg button').forEach((b) => b.classList.toggle('active', b.dataset.kind === kind));
+  show($('#send-iota-block'), kind === 'iota');
+  show($('#send-nft-block'), kind === 'nft');
+  setMsg($('#send-msg'), '');
+  if (kind === 'nft') loadNfts();
+}
+
+/** NFT-Auswahl im Reiter „Senden“. */
+function renderSendNftPicker(status = '') {
+  const list = $('#send-nft-list');
+  show($('#btn-send-nft-more'), !!nftNextCursor && !nftFetchBusy);
+  if (status || !nftObjects.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = status || t('nft.none');
+    return list.replaceChildren(p);
+  }
+  list.replaceChildren();
+  for (const o of [...nftObjects].sort(compareNfts)) {
+    appendStandardNftTile(list, o, () => { setMsg($('#send-msg'), ''); renderSendNftPicker(); renderNftList(); });
+  }
+}
+
 function clearNftTileSelection() {
   $$('.nft, .creature-chip').forEach((node) => node.classList.remove('sel'));
 }
@@ -845,7 +900,7 @@ function appendCreatureChip(row, object) {
   name.textContent = nftDisplayName(object);
   button.appendChild(name);
   button.addEventListener('click', () => {
-    selectedNft = object;
+    selectNft(object);
     clearNftTileSelection();
     button.classList.add('sel');
     show($('#nft-send-form'), true);
@@ -1019,7 +1074,7 @@ function populateNftCollectionSelect() {
   if (!keys.includes(prev) && prev) localStorage.setItem(NFT_PREF.collection, '');
 }
 
-function appendStandardNftTile(grid, o) {
+function appendStandardNftTile(grid, o, onSelect) {
   const div = document.createElement('button');
   div.type = 'button';
   div.className = 'nft';
@@ -1031,9 +1086,10 @@ function appendStandardNftTile(grid, o) {
   div.querySelector('.nft-name').textContent = nftDisplayName(o);
   div.querySelector('.nft-id').textContent = short(o.objectId);
   div.addEventListener('click', () => {
-    selectedNft = o;
+    selectNft(o);
     clearNftTileSelection();
     div.classList.add('sel');
+    onSelect?.();
     show($('#nft-send-form'), true);
     buzz();
   });
@@ -1085,6 +1141,8 @@ function renderNftList() {
 
 function finishNftGallery() {
   if (!nftObjects.length) {
+    selectedNft = null;
+    show($('#nft-send-form'), false);
     $('#nft-list').innerHTML = `<p class="muted small">${t('nft.none')}</p>`;
     show($('#nft-toolbar'), false);
     syncNftLoadMoreUi();
@@ -1121,6 +1179,7 @@ async function loadMoreNfts() {
     show($('#nft-load-hint'), true);
   } finally {
     nftFetchBusy = false;
+    renderSendNftPicker();
     syncNftLoadMoreUi();
   }
 }
@@ -1133,9 +1192,11 @@ async function loadNfts() {
   show($('#nft-load-hint'), false);
   list.className = 'nft-list-root';
   list.innerHTML = `<p class="muted small">${nftLoadingText(0)}</p>`;
+  renderSendNftPicker(nftLoadingText(0));
   nftObjects = [];
   nftNextCursor = null;
   nftFetchBusy = true;
+  let failed = '';
   try {
     let pages = 0;
     while (pages < NFT_PAGE_AUTO_MAX) {
@@ -1148,10 +1209,12 @@ async function loadNfts() {
     }
     finishNftGallery();
   } catch (err) {
+    failed = err.message;
     list.innerHTML = `<p class="warn">${escHtml(err.message)}</p>`;
     syncNftLoadMoreUi();
   } finally {
     nftFetchBusy = false;
+    renderSendNftPicker(failed);
     syncNftLoadMoreUi();
   }
 }
@@ -1194,22 +1257,27 @@ function initNftToolbar() {
   }));
 }
 
-async function sendNft() {
-  const msgEl = $('#nft-msg');
+/** scope: 'nft' (Reiter NFTs) oder 'send-nft' (Reiter Senden) = Präfix der Feld-IDs. */
+async function sendSelectedNft(scope, msgEl) {
   setMsg(msgEl, '');
-  if (!selectedNft) return setMsg(msgEl, t('nft.pickFirst'));
+  const nft = selectedNft;
+  if (!nft) return setMsg(msgEl, t('nft.pickFirst'));
   if (needsCustodyMigration()) return setMsg(msgEl, t('sc.migrate'));
-  const to = $('#nft-to').value.trim();
+  const to = $(`#${scope}-to`).value.trim();
+  // Gilt auch, wenn jemand die Burn-Adresse von Hand einträgt.
+  if (to === BURN_ADDRESS && !confirm(t('nft.burnConfirm').replace('{name}', () => nftDisplayName(nft)))) return;
   try {
     let result;
     if (usesSelfCustodySigning()) {
-      result = await signAndSubmitSelfCustody({ to, objectId: selectedNft.objectId }, msgEl);
+      result = await signAndSubmitSelfCustody({ to, objectId: nft.objectId }, msgEl);
     } else {
-      result = await confirmAndSend({ kind: 'nft', to, objectId: selectedNft.objectId }, msgEl);
+      result = await confirmAndSend({ kind: 'nft', to, objectId: nft.objectId }, msgEl);
     }
     buzz(25);
     setMsg(msgEl, `${t('nft.sentDigest')} ${short(result.digest)}`, true);
     selectedNft = null;
+    resetNftBurn();
+    $(`#${scope}-to`).value = '';
     show($('#nft-send-form'), false);
     loadNfts();
   } catch (err) {
@@ -4213,7 +4281,7 @@ function goto(name) {
   // 'verify' ist ein Deep-Link-Ziel (kein Bottom-Nav-Eintrag) – keinen Tab markieren.
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.goto === name));
   if (name === 'home') refreshHome();
-  if (name === 'nfts') loadNfts();
+  if (name === 'nfts' || (name === 'send' && sendKind === 'nft')) loadNfts();
   if (name === 'apps') loadApps();
   if (name === 'settings') {
     if (state.barkeeperCanCreate || state.barkeeperHasProjects) loadProjects();
@@ -4245,6 +4313,7 @@ function initLanguage() {
     if (nftObjects.length) {
       populateNftCollectionSelect();
       renderNftList();
+      renderSendNftPicker();
       syncNftLoadMoreUi();
     }
     loadLegalFooter();
@@ -4267,7 +4336,11 @@ async function init() {
   $('#btn-totp-login').addEventListener('click', submitLoginTotp);
   $('#btn-logout').addEventListener('click', logout);
   $('#btn-send').addEventListener('click', sendIota);
-  $('#btn-nft-send').addEventListener('click', sendNft);
+  $('#btn-nft-send').addEventListener('click', () => void sendSelectedNft('nft', $('#nft-msg')));
+  $('#btn-send-nft').addEventListener('click', () => void sendSelectedNft('send-nft', $('#send-msg')));
+  $('#btn-send-nft-more').addEventListener('click', () => void loadMoreNfts());
+  $$('#send-kind-seg button').forEach((b) => b.addEventListener('click', () => { buzz(); setSendKind(b.dataset.kind); }));
+  for (const scope of ['nft', 'send-nft']) $(`#${scope}-burn`).addEventListener('change', () => { buzz(); syncNftBurn(scope); });
   initNftToolbar();
   $('#totp-toggle').addEventListener('change', onTotpToggle);
   $('#btn-totp-enable').addEventListener('click', enableTotp);

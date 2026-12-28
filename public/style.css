@@ -118,12 +118,12 @@ h3 { font-size: 1rem; margin: 0 0 10px; }
 /* ---------- Formulare ---------- */
 .field { margin: 12px 0; }
 .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
-input:not(.switch) {
+input:not(.switch):where(:not([type="checkbox"])) {
   width: 100%; padding: 13px 15px; border-radius: 13px;
   border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text);
   font-size: 1rem; transition: border-color 0.15s, box-shadow 0.15s;
 }
-input:not(.switch):focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
+input:not(.switch):where(:not([type="checkbox"])):focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
 .code-input { text-align: center; letter-spacing: 0.5em; font-size: 1.3rem !important; font-variant-numeric: tabular-nums; }
 
 button {
@@ -650,3 +650,16 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .p-listing .toggle-row { font-weight: 700; }
 .project .btn-row { flex-wrap: wrap; }
 .project .btn-row > button { flex: 1 1 40%; }
+
+/* ---------- IOTA oder NFT senden ---------- */
+#send-kind-seg { margin: 4px 0 14px; }
+#send-nft-list { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 300px; overflow: auto; padding: 3px; }
+#send-nft-list > p { grid-column: 1 / -1; }
+#send-nft-list .nft { padding: 6px; }
+#send-nft-list .nft-id { display: none; }
+#send-nft-to[readonly], #nft-to[readonly] { opacity: 0.7; }
+.field label.check-row { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; color: var(--text); font-size: 0.92rem; cursor: pointer; }
+.check-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--orange); }
+/* Solange eine App etwas anfragt, gibt es nur IOTA: Zahlungen gehen nicht mit NFTs. */
+#pay-banner:not(.hidden) ~ #send-kind-seg, #pay-banner:not(.hidden) ~ #send-nft-block { display: none !important; }
+#pay-banner:not(.hidden) ~ #send-iota-block { display: block !important; }

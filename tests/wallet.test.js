@@ -30,6 +30,7 @@ test('Wallet wird erzeugt und Keypair lässt sich wieder laden', () => {
 
 test('isValidAddress erkennt gültige und ungültige Adressen', () => {
   assert.equal(isValidAddress('0x' + 'ab'.repeat(32)), true);
+  assert.equal(isValidAddress('0x' + '0'.repeat(64)), true); // Burn-Adresse
   assert.equal(isValidAddress('0x1234'), false);
   assert.equal(isValidAddress('kein-hex'), false);
   assert.equal(isValidAddress(null), false);

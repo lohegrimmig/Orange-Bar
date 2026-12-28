@@ -999,6 +999,61 @@ console.log('\n— Andere Apps —');
   });
   const waitForApp = () => page.waitForURL((u) => u.origin === friendApp.origin, { timeout: 10000 });
 
+  await check('NFT über „Senden“: Burn nur mit Rückfrage, Häkchen gilt nie für ein anderes NFT', async () => {
+    const BURN = '0x' + '0'.repeat(64);
+    const friend = '0x' + 'ab'.repeat(32);
+    let nfts = ['Drache', 'Schild'].map((name, i) => ({ objectId: '0x' + String(i + 1).repeat(64), type: '0x2::spiel::Item', display: { name } }));
+    const built = [];
+    await page.route('**/api/wallet/nfts*', (r) => r.fulfill({ json: { objects: nfts, nextCursor: null } }));
+    await page.route('**/api/wallet/tx/build', (r) => {
+      const body = r.request().postDataJSON();
+      built.push(body);
+      nfts = nfts.filter((n) => n.objectId !== body.objectId);
+      return r.fulfill({ json: { txBytesB64: Buffer.alloc(64, 7).toString('base64'), tx: { kind: 'nft', ...body } } });
+    });
+    await page.goto('/');
+    await page.click('.nav-btn[data-goto="send"]');
+    await page.click('#send-kind-seg [data-kind="nft"]');
+    const tile = (name) => page.locator('#send-nft-list .nft', { hasText: name });
+    await page.click('#btn-send-nft');
+    assert((await page.textContent('#send-msg')) === t('nft.pickFirst'), 'Senden ohne Auswahl möglich');
+
+    await tile('Drache').click();
+    assert(!(await page.textContent('#send-msg')), 'alter Hinweis bleibt nach der Auswahl stehen');
+    await page.fill('#send-nft-to', friend);
+    await page.check('#send-nft-burn');
+    assert((await page.inputValue('#send-nft-to')) === BURN && await page.isVisible('#send-nft-burn-warn'), 'Burn-Adresse oder Warnung fehlt');
+    await shot(page, 'nft-senden');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `Senden ${overflow}px zu breit`);
+    await tile('Schild').click();
+    assert(!(await page.isChecked('#send-nft-burn')) && (await page.inputValue('#send-nft-to')) === friend, 'Häkchen gilt für anderes NFT');
+
+    await page.fill('#send-nft-to', BURN); // von Hand eingetragen
+    let asked = '';
+    page.once('dialog', (d) => { asked = d.message(); void d.dismiss(); });
+    await page.click('#btn-send-nft');
+    assert(asked.includes('Schild') && !built.length, `ohne Rückfrage gesendet: ${asked}`);
+    page.once('dialog', (d) => void d.accept());
+    await page.click('#btn-send-nft');
+    await page.locator('#send-msg', { hasText: t('nft.sentDigest') }).waitFor();
+    assert(built[0].to === BURN && built[0].objectId === '0x' + '2'.repeat(64), JSON.stringify(built));
+    await tile('Schild').waitFor({ state: 'detached' });
+
+    await tile('Drache').click();
+    await page.fill('#send-nft-to', friend);
+    await page.click('#btn-send-nft');
+    await page.locator('#send-nft-list', { hasText: t('nft.none') }).waitFor();
+    assert(built[1].to === friend, 'normales Senden falsch');
+
+    // Zahlungsanfrage einer App: kein Umschalten auf NFT.
+    await page.evaluate(() => document.querySelector('#pay-banner').classList.remove('hidden'));
+    assert(await page.isHidden('#send-kind-seg') && await page.isHidden('#send-nft-block') && await page.isVisible('#btn-send'), 'NFT bei Zahlungsanfrage wählbar');
+    await page.unroute('**/api/wallet/nfts*');
+    await page.unroute('**/api/wallet/tx/build');
+    submitted.length = 0;
+  });
+
   await check('App-Login: Passkey bestätigen und angemeldet zurück zur App', async () => {
     await page.goto(q({ app_login: '1', api: `${friendApp.origin}/api`, return: `${friendApp.origin}/spiel` }));
     await waitForApp();
