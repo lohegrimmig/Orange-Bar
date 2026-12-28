@@ -137,8 +137,13 @@
       <!-- Senden -->
       <div id="pane-send" class="pane hidden">
         <div class="card glass">
-          <h2 data-i18n="send.title">IOTA senden</h2>
+          <h2 data-i18n="send.title">Senden</h2>
           <div id="pay-banner" class="pay-banner hidden"></div>
+          <div class="seg" id="send-kind-seg">
+            <button type="button" data-kind="iota" class="active">IOTA</button>
+            <button type="button" data-kind="nft">NFT</button>
+          </div>
+          <div id="send-iota-block">
           <div class="field">
             <label for="send-to" data-i18n="send.to">Zieladresse</label>
             <input id="send-to" placeholder="0x…" spellcheck="false" autocapitalize="none" />
@@ -150,6 +155,21 @@
           <button id="btn-send" class="primary big">
             <span class="face-ico">☻</span> <span data-i18n="send.confirm">Mit Passkey bestätigen &amp; senden</span>
           </button>
+          </div>
+          <div id="send-nft-block" class="hidden">
+            <p class="muted small" data-i18n="send.pickNft">Wähle das NFT, das du senden willst.</p>
+            <div id="send-nft-list" class="nft-list"></div>
+            <button type="button" id="btn-send-nft-more" class="secondary hidden" data-i18n="nft.loadMore">Weitere NFTs laden</button>
+            <div class="field">
+              <label for="send-nft-to" data-i18n="nft.to">NFT senden an</label>
+              <input id="send-nft-to" placeholder="0x…" spellcheck="false" autocapitalize="none" />
+              <label class="check-row"><input type="checkbox" id="send-nft-burn" /> <span data-i18n="nft.burn">An Burn-Adresse senden (NFT vernichten)</span></label>
+              <p id="send-nft-burn-warn" class="warn small hidden" data-i18n="nft.burnWarn">Dieses NFT wird endgültig vernichtet und kann danach nicht mehr zurückgeholt werden.</p>
+            </div>
+            <button id="btn-send-nft" class="primary big">
+              <span class="face-ico">☻</span> <span data-i18n="send.confirm">Mit Passkey bestätigen &amp; senden</span>
+            </button>
+          </div>
           <p id="send-msg" class="msg" role="status"></p>
         </div>
       </div>
@@ -158,6 +178,7 @@
       <div id="pane-nfts" class="pane hidden">
         <div class="card glass">
           <h2 data-i18n="nfts.title">Deine NFTs</h2>
+          <p class="muted small" data-i18n="nft.tapToSend">Tippe ein NFT an, um es zu senden.</p>
           <div id="nft-toolbar" class="nft-toolbar hidden">
             <div class="field">
               <label for="nft-collection" data-i18n="nft.collection">Sammlung</label>
@@ -188,6 +209,8 @@
           <div class="field hidden" id="nft-send-form">
             <label for="nft-to" data-i18n="nft.to">NFT senden an</label>
             <input id="nft-to" placeholder="0x…" spellcheck="false" autocapitalize="none" />
+            <label class="check-row"><input type="checkbox" id="nft-burn" /> <span data-i18n="nft.burn">An Burn-Adresse senden (NFT vernichten)</span></label>
+            <p id="nft-burn-warn" class="warn small hidden" data-i18n="nft.burnWarn">Dieses NFT wird endgültig vernichtet und kann danach nicht mehr zurückgeholt werden.</p>
             <button id="btn-nft-send" class="primary">
               <span class="face-ico">☻</span> <span data-i18n="send.confirm">Mit Passkey bestätigen &amp; senden</span>
             </button>

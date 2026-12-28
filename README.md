@@ -15,7 +15,7 @@
 
 👉 **The simple guide with ready-made code is at [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** If you run your own wallet, it is there at `/einbinden.html`. Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
-## Security – current release **v1.3.0** (December 2026)
+## Security – current release **v1.4.0** (December 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.
 
@@ -26,7 +26,7 @@ Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on 
 | **Games & payment links** | No redirect to arbitrary phishing URLs via `?pay`/`?verify` (v1.2.5) |
 | **Confirmation UI** | Harder to embed the wallet in a malicious site (security headers, v1.2.5) |
 | **Self-custody** | Enabling it requires a fresh passkey confirmation (v1.2.5) |
-| **Previously reported critical issues** | Fixed in v1.2.4/v1.2.5, covered by automated tests (193 unit, 56 E2E checks per mode) |
+| **Previously reported critical issues** | Fixed in v1.2.4/v1.2.5, covered by automated tests (193 unit, 57 E2E checks per mode) |
 
 **Plain-language summary:** [docs/SECURITY.md – For users](docs/SECURITY.md#für-nutzer-v130) (German) ·
 **Full technical & operator guide:** [docs/SECURITY.md](docs/SECURITY.md).
@@ -40,6 +40,11 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ---
 
 ---
+
+## v1.4.0 (December 2026) — Send NFTs from the “Send” tab
+
+- **IOTA or NFT:** choose at the top of “Send” what you want to send.
+- **Destroy an NFT:** a tick box sends the NFT to the burn address. The wallet warns you and asks again first.
 
 ## v1.3.0 (December 2026) — One wallet for all apps
 

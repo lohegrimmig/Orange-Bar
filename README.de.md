@@ -15,7 +15,7 @@
 
 👉 **Die einfache Anleitung mit fertigem Code steht unter [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** Betreibst du eine eigene Wallet, findest du sie dort unter `/einbinden.html`. Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
 
-## Sicherheit – aktuelle Version **v1.3.0** (Dezember 2026)
+## Sicherheit – aktuelle Version **v1.4.0** (Dezember 2026)
 
 Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
 deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
@@ -27,7 +27,7 @@ deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
 | **Spiele & Zahlungslinks** | Kein Weiterleiten auf beliebige Phishing-URLs bei `?pay`/`?verify` (v1.2.5) |
 | **Bestätigungsdialogs** | Schutz vor Einbetten/Fremd-Frames (Security-Header, v1.2.5) |
 | **Self-Custody** | Aktivierung nur nach Passkey-Bestätigung (v1.2.5) |
-| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (193 Unit-, 56 E2E-Checks pro Modus) |
+| **Bekannte kritische Lücken (Review)** | Behoben in v1.2.4/v1.2.5, mit automatisierten Tests abgesichert (193 Unit-, 57 E2E-Checks pro Modus) |
 
 **Mehr in verständlicher Sprache:** [docs/SECURITY.md – Für Nutzer](docs/SECURITY.md#für-nutzer-v130) ·
 **Technik & Betrieb:** [docs/SECURITY.md](docs/SECURITY.md) gesamt.
@@ -41,6 +41,11 @@ In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr*
 ---
 
 ---
+
+## v1.4.0 (Dezember 2026) — NFTs direkt über „Senden“
+
+- **IOTA oder NFT:** Unter „Senden“ wählst du oben, was du verschicken willst.
+- **NFT vernichten:** Ein Häkchen schickt das NFT an die Burn-Adresse. Vorher warnt die Wallet und fragt noch einmal nach.
 
 ## v1.3.0 (Dezember 2026) — Eine Wallet für alle Apps
 
