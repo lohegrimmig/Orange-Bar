@@ -564,6 +564,18 @@
     </div>
   </div>
 
+  <!-- Anfrage einer freigegebenen App (app-connect.js) -->
+  <div id="sheet-app" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="app-request-title">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <h2 id="app-request-title"></h2>
+      <div id="app-request-body"></div>
+      <p id="app-request-msg" class="msg" role="status"></p>
+      <button class="primary" id="app-request-ok" disabled></button>
+      <button class="secondary" id="app-request-cancel" data-i18n="conn.reject">Ablehnen</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="alert"></div>
 
   <script src="/vendor/qrcode.js"></script>

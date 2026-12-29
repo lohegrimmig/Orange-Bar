@@ -15,7 +15,7 @@
 
 👉 **The simple guide with ready-made code is at [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** If you run your own wallet, it is there at `/einbinden.html`. Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
-## Security – current release **v1.5.0** (December 2026)
+## Security – current release **v1.6.0** (December 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.
 
@@ -40,6 +40,12 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ---
 
 ---
+
+## v1.6.0 (December 2026) — Use the wallet inside other apps
+
+- **Connect:** approved apps can open the wallet in a pop-up window and ask for the address.
+- **Sign:** they can also request signatures for transactions and messages. The wallet does a dry run first and shows the actions, the fee and the change to your balance. You confirm each one with your passkey.
+- **For operators:** only apps in `ORANGE_TRUSTED_APPS` get access. Guide (German): [docs/APP_CONNECT.md](docs/APP_CONNECT.md).
 
 ## v1.5.0 (December 2026) — Clean up old NFTs
 

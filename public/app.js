@@ -12,6 +12,7 @@ import {
   signPersonalMessage, walletSetupMessage,
 } from '/iota-sign.js';
 import { obUrl } from '/ob-path.js';
+import { createAppConnect } from '/app-connect.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -601,6 +602,7 @@ function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMod
   maybeHandleIlfOwnerSign();
   maybeHandleIlfShopLink();
   maybeHandleIlfMarket();
+  appConnect?.show();
 }
 
 function applyNetworkUi() {
@@ -739,6 +741,30 @@ async function signAndSubmitSelfCustody(buildBody, msgEl) {
   setMsg(msgEl, t('sc.submitting'), true);
   return api('/api/wallet/tx/submit', {
     txBytesB64, signatureB64, payRequestId: buildBody.payRequestId,
+  });
+}
+
+// ---------- Popup-Zugang für freigegebene Apps (?connect_app=1) ----------
+let appConnect = null;
+
+function startAppConnect() {
+  appConnect = createAppConnect({
+    api, t, fmtIota, b64ToU8,
+    getAddress: () => state.address,
+    onLoginNeeded: (msg) => setMsg($('#auth-msg'), msg, true),
+    sign: async (kind, bytes) => {
+      const { keys } = await api('/api/wallet/custody');
+      const out = await getPrfOutput(keys.map((k) => k.credential_id));
+      if (!out) throw new Error(t('sc.noprf'));
+      const row = keys.find((k) => k.credential_id === out.credentialId);
+      if (!row) throw new Error(t('sc.nokey'));
+      const seed = await unwrapSeed(row.wrapped, out.prf);
+      try {
+        return await (kind === 'message' ? signPersonalMessage : signIotaTransactionBytes)(bytes, seed);
+      } finally {
+        seed.fill(0);
+      }
+    },
   });
 }
 
@@ -4512,6 +4538,7 @@ async function init() {
 
   if (!passkeySupported()) show($('#no-passkey'), true);
 
+  startAppConnect();
   stashAppLoginFromUrl();
   readAppLoginFromUrl();
   maybeHandleIlfMint();
