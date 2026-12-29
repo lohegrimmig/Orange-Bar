@@ -730,6 +730,37 @@ if (!E2E_CUSTODIAL) {
     await ask('connect');
     assert((await answer()).error.code === 'untrusted', 'fremde App wurde bedient');
   });
+
+  // Installierte Wallet auf Android: kein window.opener, Anfrage im Fragment, Rückkehr per Weiterleitung.
+  const linked = (app, method, params) => `/?connect_app=1#ob=${Buffer.from(JSON.stringify({
+    id: 'r2', method, params, returnUrl: `${app.origin}/runde?x=1`,
+  })).toString('base64url')}`;
+  const cdpUser = appUser.page;
+
+  await check('App-Zugang ohne Popup: Anfrage wird gezeigt und führt zurück zur App', async () => {
+    await cdpUser.goto(linked(friendApp, 'connect'));
+    await cdpUser.waitForSelector('#app-request-ok:not([disabled])');
+    const own = await cdpUser.textContent('#receive-address');
+    // Zweite Anfrage an die schon offene Wallet: Es ändert sich nur das Fragment.
+    const message = Buffer.from('Grüße').toString('base64');
+    await cdpUser.evaluate((u) => { location.href = u; }, linked(friendApp, 'signMessage', { address: own, messageB64: message }));
+    await cdpUser.waitForSelector('.conn-message');
+    await cdpUser.click('#app-request-ok');
+    await cdpUser.waitForURL((u) => u.origin === friendApp.origin);
+    const u = new URL(cdpUser.url());
+    assert(u.pathname + u.search === '/runde?x=1', `falsche Seite: ${u}`);
+    const { id, result } = JSON.parse(Buffer.from(u.hash.replace('#ob_response=', ''), 'base64url'));
+    const key = await verifyPersonalMessageSignature(new TextEncoder().encode('Grüße'), result.signatureB64);
+    assert(id === 'r2' && key.toIotaAddress() === own, 'falsche Antwort');
+  });
+
+  await check('Sicherheit: ohne Popup keine Weiterleitung zu nicht freigegebener App', async () => {
+    await cdpUser.goto(linked(evilApp, 'connect'));
+    await cdpUser.waitForFunction((m) => document.querySelector('#app-request-msg')?.textContent === m, t('app.untrusted'));
+    assert(!await cdpUser.isVisible('#app-request-ok'), 'Bestätigen ist möglich');
+    await cdpUser.click('#app-request-cancel');
+    assert(new URL(cdpUser.url()).origin === BASE, 'weitergeleitet');
+  });
   await context.close();
 }
 

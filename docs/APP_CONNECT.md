@@ -40,6 +40,17 @@ Knopf „Orange Bar öffnen“.
 `connect` beweist nicht, dass jemand die Adresse besitzt. Wer damit ein Konto auf einem Server öffnet, lässt
 zusätzlich eine einmalige Nachricht mit `signMessage` unterschreiben und prüft sie dort.
 
+## Ohne Verbindung zwischen den Fenstern
+
+Ist die Wallet installiert, öffnet Android sie statt des Popups. `window.opener` fehlt dann. Darum hängt die App
+dieselbe Anfrage zusätzlich ans Fragment (seit v1.6.1):
+
+`/?connect_app=1#ob=<base64url(JSON { id, method, params, returnUrl })>`
+
+Die Wallet leitet danach auf `returnUrl#ob_response=<base64url(JSON { id, result | error })>` weiter, aber nur, wenn
+deren Herkunft in `ORANGE_TRUSTED_APPS` steht. Die App darf nur Antworten annehmen, deren `id` sie selbst gestartet hat.
+Meldet sich das Popup nicht mit `orange-bar:ready`, ist ein geschlossenes Fenster kein Abbruch.
+
 ## Schutz
 
 - Jede Unterschrift braucht den Passkey. Es gibt keine Dauerfreigabe.
