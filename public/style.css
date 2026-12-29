@@ -411,6 +411,8 @@ textarea:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3
 .cred-ico { font-size: 1.3rem; flex-shrink: 0; }
 .cred-main { flex: 1; min-width: 0; }
 .cred-label { font-weight: 700; font-size: 0.92rem; }
+.cred-nokey { color: var(--err); margin-top: 4px; }
+.cred-enable { width: auto; margin: 6px 0 0; padding: 6px 10px; }
 .cred-del { width: auto; margin: 0; padding: 6px 10px; color: var(--muted); flex-shrink: 0; }
 .cred-del:hover { color: var(--err); }
 

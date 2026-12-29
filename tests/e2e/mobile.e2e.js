@@ -437,7 +437,7 @@ const ios = await newDevice(DEVICES.iphone);
   await check('Zweites Gerät hinzufügen → Liste zeigt zwei Passkeys', async () => {
     // Zweiter virtueller Authenticator = Backup-Gerät/Sicherheitsschlüssel.
     // Chromium erlaubt nur EINEN internen Authenticator, daher 'usb'.
-    await ios.cdp.send('WebAuthn.addVirtualAuthenticator', {
+    const { authenticatorId } = await ios.cdp.send('WebAuthn.addVirtualAuthenticator', {
       options: {
         protocol: 'ctap2', transport: 'usb',
         hasResidentKey: true, hasUserVerification: true,
@@ -445,10 +445,31 @@ const ios = await newDevice(DEVICES.iphone);
         hasPrf: true, // verbleibt nach dem Entfernen-Test als einziger Passkey
       },
     });
+    // Non-Custodial: Der virtuelle USB-Schlüssel meldet sich auch, wenn der alte Passkey
+    // gefragt ist, und bricht damit den zweiten Schritt ab → Knopf „Senden freischalten“.
     page.once('dialog', (d) => d.accept('iPad')); // Name-Prompt
     await page.click('#btn-add-passkey');
     await page.waitForFunction(() => document.querySelectorAll('#cred-list .cred-item').length === 2,
       { timeout: 15000 });
+    if (!E2E_CUSTODIAL) {
+      const blocked = await page.evaluate(async () => {
+        const { keys } = await (await fetch('/api/wallet/custody')).json();
+        const r = await fetch(`/api/auth/credentials/${encodeURIComponent(keys[0].credential_id)}`, { method: 'DELETE' });
+        return { keys: keys.length, status: r.status, code: (await r.json()).code };
+      });
+      assert(blocked.keys === 1 && blocked.status === 400 && blocked.code === 'last-wallet-key', JSON.stringify(blocked));
+      await shot(page, 'iphone-09-device-nokey');
+      // Nur noch der alte Passkey antwortet: Der neue wird nicht ein zweites Mal gefragt.
+      const presence = (enabled) => ios.cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled });
+      await presence(false);
+      await page.click('.cred-enable');
+      await page.waitForFunction(() => document.querySelectorAll('.cred-enable').length === 0
+        && document.querySelectorAll('#cred-list .cred-item').length === 2, null, { timeout: 15000 });
+      await presence(true);
+      const c = await page.evaluate(async () => (await fetch('/api/wallet/custody')).json());
+      assert(c.keys.length === 2, `Neuer Passkey hat keinen Wallet-Schlüssel (${c.keys.length} von 2)`);
+      assert(await page.locator('.cred-enable').count() === 0, 'Hinweis „nur anmelden“ trotz Schlüssel');
+    }
     await shot(page, 'iphone-09-devices');
   });
 
@@ -458,6 +479,24 @@ const ios = await newDevice(DEVICES.iphone);
     await page.waitForFunction(() => document.querySelectorAll('#cred-list .cred-item').length === 1,
       { timeout: 15000 });
   });
+
+  if (!E2E_CUSTODIAL) {
+    await check('Neuer Passkey allein öffnet den Wallet-Schlüssel', async () => {
+      const { keys, credentials } = await page.evaluate(async () => (await fetch('/api/wallet/custody')).json());
+      assert(keys.length === 1 && credentials.length === 1 && keys[0].credential_id === credentials[0].id,
+        'Schlüssel und Passkey passen nach dem Entfernen nicht zusammen');
+      page.once('dialog', (d) => d.accept());
+      await page.click('#btn-export-key');
+      await page.waitForSelector('#export-key-box:not(.hidden)', { timeout: 15000 });
+      const address = await page.evaluate(async () => {
+        const { decodePrivateKey } = await import('/wallet-key.js');
+        const { addressFromSeed } = await import('/iota-sign.js');
+        return addressFromSeed(decodePrivateKey(document.querySelector('#export-key-value').textContent));
+      });
+      const own = await page.evaluate(async () => (await (await fetch('/api/wallet/summary')).json()).address);
+      assert(own && address === own, `Falsche Adresse: ${address} statt ${own}`);
+    });
+  }
 }
 
 // ---------- Fremdes Spiel: Login über ein Projekt, ohne Server-Eintrag ----------

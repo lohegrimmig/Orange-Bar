@@ -419,6 +419,13 @@ export const getSelfCustodyKeys = db.prepare(
   'SELECT credential_id, wrapped FROM self_custody_keys WHERE user_id = ?');
 export const getSelfCustodyKey = db.prepare(
   'SELECT wrapped FROM self_custody_keys WHERE user_id = ? AND credential_id = ?');
+export const deleteSelfCustodyKey = db.prepare(
+  'DELETE FROM self_custody_keys WHERE user_id = ? AND credential_id = ?');
+// Andere, noch hinterlegte Passkeys, die den Wallet-Schlüssel öffnen können.
+export const countOtherSelfCustodyKeys = db.prepare(`
+  SELECT COUNT(*) AS n FROM self_custody_keys k
+  JOIN credentials c ON c.id = k.credential_id AND c.user_id = k.user_id
+  WHERE k.user_id = ? AND k.credential_id <> ?`);
 
 // --- Sessions ---
 export const insertSession = db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)');

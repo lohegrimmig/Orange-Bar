@@ -17,6 +17,7 @@ import {
   db, insertUser, getUserByName, getUserById,
   insertCredential, getCredentialById, getCredentialsByUser, updateCredentialCounter,
   countCredentialsByUser, deleteCredential, renameCredential,
+  getSelfCustodyKey, deleteSelfCustodyKey, countOtherSelfCustodyKeys,
   insertChallenge, getChallenge, deleteChallenge, now,
 } from '../db.js';
 import { createWalletForUser, getAddress } from '../wallet.js';
@@ -395,6 +396,17 @@ authRouter.delete('/credentials/:id', requireAuth, (req, res) => {
   if (countCredentialsByUser.get(req.user.id).n <= 1) {
     return res.status(400).json({ error: 'Der letzte Passkey kann nicht entfernt werden – füge zuerst ein weiteres Gerät hinzu.' });
   }
-  deleteCredential.run(req.params.id, req.user.id);
+  // Self-Custody: Der einzige Passkey, der den Wallet-Schlüssel öffnet, muss bleiben –
+  // sonst könnte man sich zwar anmelden, käme aber nicht mehr an das Guthaben.
+  if (getSelfCustodyKey.get(req.user.id, cred.id) && !countOtherSelfCustodyKeys.get(req.user.id, cred.id).n) {
+    return res.status(400).json({
+      error: 'Nur dieser Passkey kann senden. Schalte zuerst bei einem anderen Passkey das Senden frei.',
+      code: 'last-wallet-key',
+    });
+  }
+  db.transaction(() => {
+    deleteSelfCustodyKey.run(req.user.id, cred.id);
+    deleteCredential.run(cred.id, req.user.id);
+  })();
   res.json({ ok: true });
 });
