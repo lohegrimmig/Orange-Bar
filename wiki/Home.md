@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Home-English) · [Español](Inicio)
+
 Orange-Bar ist eine Passkey-Wallet für **IOTA und NFTs** (IOTA Rebased) als installierbare Web-App (PWA). Du meldest dich mit Face ID, Fingerabdruck oder Geräte-PIN an und bestätigst so auch jede Transaktion – ohne 24 Wörter.
 
 > ⚠️ Orange-Bar ist für In-Game-Währungen und kleine Beträge gedacht, nicht als Tresor. Lade keine großen Ersparnisse hinein. Es ist kein auditiertes Produkt.
@@ -24,4 +26,4 @@ Standard ist **Non-Custodial**: Der Server signiert keine Nutzer-Transaktionen (
 - Agent-Token und Agent-Station für KI-Agenten
 - 16 Sprachen, Startsprache Englisch
 
-Stand dieses Wikis: **v1.7.1**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).
+Stand dieses Wikis: **v1.7.2**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).

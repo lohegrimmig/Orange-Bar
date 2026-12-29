@@ -130,16 +130,23 @@ function updateRegisterForPrf() {
 /** Fehlt PRF am PC, geht dasselbe Wallet mit der Browser-Erweiterung. Auf dem Handy gibt es sie nicht. */
 function renderIotaWalletHint(failed = false) {
   const mobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  show($('#iota-wallet-hint'), !mobile && !state.custodialMode && (failed || state.prfSupported === false));
+  const pcWithoutPrf = !mobile && !state.custodialMode && passkeySupported() && state.prfSupported === false;
+  const banner = $('#pc-noprf');
+  if (pcWithoutPrf && banner.classList.contains('hidden')) {
+    try { renderQr($('#pc-noprf-qr'), location.href.split('#')[0]); } catch { /* Adresse zu lang: Text reicht */ }
+  }
+  show(banner, pcWithoutPrf);
+  show($('#iota-wallet-hint'), !mobile && !state.custodialMode && !pcWithoutPrf && (failed || state.prfSupported === false));
+  return pcWithoutPrf;
 }
 
 function renderPrfStatus() {
   // Ohne PRF ließe sich ein importierter Schlüssel hier nicht schützen.
   show($('#import-key'), !state.custodialMode && passkeySupported() && state.prfSupported !== false);
-  renderIotaWalletHint();
+  const pcWithoutPrf = renderIotaWalletHint();
   const box = $('#prf-status');
   if (!box) return;
-  if (state.custodialMode || !passkeySupported()) {
+  if (pcWithoutPrf || state.custodialMode || !passkeySupported()) {
     show(box, false);
     return;
   }

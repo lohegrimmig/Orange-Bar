@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Security) · [Español](Seguridad)
+
 ## Modell
 
 | Bereich | Schutz |

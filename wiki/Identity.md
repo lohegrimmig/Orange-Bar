@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Identity-English) · [Español](Identity-Espanol)
+
 Identity ist eine **Demo** für Altersbeschränkungen in Barkeeper-Projekten.
 
 > ⚠️ Der Altersnachweis beruht **allein auf deiner eigenen Angabe**. Er ist keine echte Altersprüfung und wird auf Mainnet-Projekten abgelehnt.

@@ -741,10 +741,17 @@ if (!E2E_CUSTODIAL) {
       await pc.addInitScript(() => { PublicKeyCredential.getClientCapabilities = async () => ({ 'extension:prf': false }); });
       const p = await pc.newPage();
       await p.goto('/');
-      await p.waitForSelector('.prf-status--no');
-      assert(await p.isVisible('#iota-wallet-hint a') === hint, `Hinweis falsch (PC: ${hint})`);
+      await p.waitForSelector(hint ? '#pc-noprf' : '.prf-status--no');
+      assert(await p.isVisible('#pc-noprf') === hint, `Hinweis falsch (PC: ${hint})`);
+      assert(!await p.isVisible('#iota-wallet-hint'), 'Hinweis doppelt');
       assert(!await p.isVisible('#import-key'), 'Import trotz fehlendem PRF');
-      if (hint) { await p.locator('#iota-wallet-hint').scrollIntoViewIfNeeded(); await shot(p, 'pc-hint'); }
+      if (hint) {
+        const bottom = await p.evaluate(() => document.querySelector('#pc-noprf').getBoundingClientRect().bottom);
+        assert(bottom <= 720, `Hinweis ist ohne Scrollen nicht ganz zu sehen (${bottom}px)`);
+        assert(await p.locator('#pc-noprf-qr svg').count() === 1, 'QR-Code fehlt');
+        assert(!await p.isVisible('#prf-status'), 'Gerätecheck doppelt');
+        await shot(p, 'pc-hint');
+      }
       await pc.close();
     }
   });

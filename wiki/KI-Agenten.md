@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](AI-Agents) · [Español](Agentes-de-IA)
+
 KI-Agenten (z. B. Cursor, Bots, Skripte) können mit Orange-Bar arbeiten. Sie signieren **nie** mit deiner Wallet.
 
 | Scope | In der App | Was der Agent darf | Wer bestätigt |

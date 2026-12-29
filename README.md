@@ -15,7 +15,7 @@
 
 👉 **The simple guide with ready-made code is at [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** If you run your own wallet, it is there at `/einbinden.html`. Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
-## Security – current release **v1.7.1** (December 2026)
+## Security – current release **v1.7.2** (December 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.
 
@@ -40,6 +40,11 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ---
 
 ---
+
+## v1.7.2 (December 2026) — Clear notice on PCs without PRF
+
+- On a PC without passkey PRF, a large notice now appears at the top of the sign-in page. It offers a QR code for the phone and the IOTA Wallet browser extension.
+- This notice and the texts for enabling passkeys are now available in Spanish too.
 
 ## v1.7.1 (December 2026) — Additional passkeys can send
 
