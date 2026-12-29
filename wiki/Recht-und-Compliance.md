@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Legal-and-Compliance) · [Español](Legal-y-Cumplimiento)
+
 > ⚠️ **Keine Rechtsberatung.** Die Projektautoren haften nicht für Vollständigkeit oder Richtigkeit. Wer eine Instanz betreibt, ist selbst verantwortlich. Lass dich vor dem Produktivbetrieb beraten.
 
 ## Impressum und Datenschutz

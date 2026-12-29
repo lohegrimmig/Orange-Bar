@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Development) · [Español](Desarrollo)
+
 Node.js 20+, Express, better-sqlite3, `@simplewebauthn/server`, `web-push`, `@iota/iota-sdk` 1.13. Das Frontend braucht keinen Build (Vanilla-ES-Module, PWA). Lizenz: [MIT](https://github.com/lohegrimmig/Orange-Bar/blob/main/LICENSE).
 
 ## Projektstruktur

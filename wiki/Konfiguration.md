@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Configuration) · [Español](Configuracion)
+
 Alles läuft über Umgebungsvariablen. Vorlage: [.env.example](https://github.com/lohegrimmig/Orange-Bar/blob/main/.env.example).
 
 ## Server und WebAuthn

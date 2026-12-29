@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](FAQ-English) · [Español](Preguntas-Frecuentes)
+
 ## Mein Gerät kann kein Wallet anlegen (kein PRF)
 
 Passkeys allein reichen im Standard-Modus nicht, es braucht **PRF**. Fehlt es am PC, zeigt die Anmeldeseite ganz oben einen Hinweis mit QR-Code fürs Handy. Möglichkeiten:

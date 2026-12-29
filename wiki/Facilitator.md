@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Facilitator-English) · [Español](Facilitator-Espanol)
+
 Für alle, die IOTA-Zahlungen von Agenten annehmen wollen. Der Facilitator ist **x402-artig** und ein **minimaler Prototyp**. Er bewegt nie Geld: Der Zahler sendet direkt an deine Adresse, Orange-Bar prüft nur den Beleg.
 
 ## Ablauf

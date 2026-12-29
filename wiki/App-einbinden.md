@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Integrate-Your-App) · [Español](Integrar-tu-App)
+
 Für Entwickler. Für eigene Projekte muss der Wallet-Betreiber nichts eintragen, und der Einbau kostet nichts. Du brauchst **keine eigene Wallet**: Leg dein Projekt auf der gehosteten Orange-Bar an. Fertiger Code: [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).
 
 Die Beispiele nutzen die gehostete Wallet. Mit [eigener Instanz](Selbst-hosten) setzt du deren Adresse ein.

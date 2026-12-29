@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Wallet-Modes) · [Español](Modos-de-Wallet)
+
 Orange-Bar hat zwei Betriebsarten. Der Betreiber legt sie für die ganze Instanz fest.
 
 | | Non-Custodial (Standard) | Custodial (Opt-in) |

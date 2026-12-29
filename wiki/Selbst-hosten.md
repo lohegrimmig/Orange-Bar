@@ -1,3 +1,5 @@
+🌐 **Deutsch** · [English](Self-Hosting) · [Español](Autoalojamiento)
+
 ## Lohnt sich das für dich?
 
 **Meist nicht.** Für Nutzer und Spiele ist die gehostete Wallet unter [wallet.mintlylab.com](https://wallet.mintlylab.com) die einfachere Wahl. Für dein Spiel reicht dort ein [Projekt](App-einbinden).
