@@ -15,7 +15,7 @@
 
 👉 **Die einfache Anleitung mit fertigem Code steht unter [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** Betreibst du eine eigene Wallet, findest du sie dort unter `/einbinden.html`. Technische Einzelheiten: [Login](docs/EXTERNAL_APP_LOGIN.md) · [Zahlungen](#in-game-zahlungen-sdk)
 
-## Sicherheit – aktuelle Version **v1.7.2** (Dezember 2026)
+## Sicherheit – aktuelle Version **v1.7.3** (Dezember 2026)
 
 Orange-Bar ist als **Passkey-Wallet** gebaut: Zahlungen und kritische Schritte bestätigst du mit
 deinem Gerät, nicht mit einem klassischen Passwort auf dem Server.
@@ -41,6 +41,11 @@ In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr*
 ---
 
 ---
+
+## v1.7.3 (Dezember 2026) — Oberfläche vollständig auf Spanisch
+
+- Alle Texte der allgemeinen Oberfläche gibt es jetzt auf Spanisch. Rund 300 erschienen dort noch auf Englisch.
+- Die Zwei-Faktor-Einrichtung und einige Beschriftungen waren immer Deutsch. Sie folgen jetzt der gewählten Sprache.
 
 ## v1.7.2 (Dezember 2026) — Deutlicher Hinweis am PC ohne PRF
 

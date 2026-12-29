@@ -15,7 +15,7 @@ Identity es una **demo** para restricciones de edad en proyectos Barkeeper.
 
 ## Cómo usarlo
 
-**Usuario:** *Más → Identity* → fecha de nacimiento → «(Demo) Create age proof» (crear prueba de edad de demo).
+**Usuario:** *Más → Identidad* → fecha de nacimiento → «(Demo) Crear prueba de edad».
 
 **Juego:**
 

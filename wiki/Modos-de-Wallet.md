@@ -27,7 +27,7 @@ Orange-Bar tiene dos modos de funcionamiento. El operador los fija para toda la 
 
 Es posible en el modo Custodial y para cuentas antiguas en una instancia Non-Custodial (allí el envío está bloqueado hasta hacer el cambio):
 
-1. Activa *Más → Seguridad → Self-Custody* y confirma.
+1. Activa *Más → Seguridad → Autocustodia* y confirma.
 2. El servidor entrega la clave una sola vez y tu dispositivo la cifra con PRF.
 3. El servidor **borra** su copia. Esto no se puede deshacer.
 

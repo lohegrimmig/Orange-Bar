@@ -8,7 +8,7 @@ Los ejemplos usan la wallet alojada. Con una [instancia propia](Autoalojamiento)
 
 1. En la wallet, en **Más** → **«＋ Crear nuevo proyecto»**.
 2. En **«Orígenes permitidos»**, introduce la dirección de tu juego (p. ej., `https://deineapp.com`). Obligatorio para el inicio de sesión.
-3. Anota el **ID del proyecto** y el **secret**. El secret solo se muestra una vez y debe estar únicamente en tu servidor. Si lo pierdes: «New secret» (nuevo secret).
+3. Anota el **ID del proyecto** y el **secret**. El secret solo se muestra una vez y debe estar únicamente en tu servidor. Si lo pierdes: «Nuevo secreto».
 
 El operador decide quién puede crear proyectos (`ORANGE_BARKEEPER_MODE`). El ID del proyecto y el secret solo valen en esa instalación de la wallet.
 
@@ -70,7 +70,7 @@ Cada proyecto tiene su propia **Gas Station**, que recargas con IOTA. En los pag
 
 ### Aparecer en la lista de apps
 
-Opcional y gratuito: crea en tu web `/.well-known/orange-bar.txt` con el ID de tu proyecto y después, en el proyecto, «Show publicly in the app list» (mostrar públicamente en la lista de apps) y «Check and show» (comprobar y mostrar). La wallet comprueba el archivo a diario; si falla durante 7 días, la entrada desaparece.
+Opcional y gratuito: crea en tu web `/.well-known/orange-bar.txt` con el ID de tu proyecto y después, en el proyecto, «Mostrar públicamente en la lista de apps» y «Comprobar y mostrar». La wallet comprueba el archivo a diario; si falla durante 7 días, la entrada desaparece.
 
 ## Acceso por popup para tus propias apps
 

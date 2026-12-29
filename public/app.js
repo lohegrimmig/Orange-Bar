@@ -38,7 +38,7 @@ async function api(path, body, method, signal) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Fehler ${res.status}`);
+    const err = new Error(data.error || `${t('common.error')} ${res.status}`);
     if (data.code) err.code = data.code; // maschinenlesbar, z. B. für übersetzte Meldungen
     throw err;
   }
@@ -1877,7 +1877,7 @@ async function disableTotp() {
     $('#totp-toggle').checked = false;
     show($('#totp-disable'), false);
     $('#totp-disable-code').value = '';
-    setMsg($('#totp-msg'), '2FA wurde deaktiviert.', true);
+    setMsg($('#totp-msg'), t('totp.nowInactive'), true);
   } catch (err) {
     setMsg($('#totp-msg'), err.message);
   }
@@ -3707,20 +3707,22 @@ function appReturnName(pending) {
 }
 
 function appReturnText(key, name = appReturnName(readIlfShopLinkPending())) {
-  const de = getLang() === 'de';
+  const pick = (de, es, en) => ({ de, es })[getLang()] || en;
   return {
-    title: de ? `Anmeldung für ${name}` : `Sign in to ${name}`,
-    hint: de
-      ? 'Nach der Passkey-Anmeldung geht es zurück zur App. Dort bist du angemeldet und kannst deine Wallet nutzen.'
-      : 'After signing in with your passkey you go back to the app, signed in and ready to use your wallet.',
-    go: de ? `Zurück zu ${name}` : `Back to ${name}`,
-    dismiss: de ? 'Nicht jetzt' : 'Not now',
-    signin: de ? 'Bitte zuerst mit deinem Passkey anmelden.' : 'Please sign in with your passkey first.',
-    busy: de ? 'Verbinde …' : 'Connecting …',
-    ready: de ? `Angemeldet. Tippe auf „Zurück zu ${name}“.` : `Signed in. Tap “Back to ${name}”.`,
-    timeout: de ? 'Zeitüberschreitung. Bitte noch einmal tippen.' : 'Timed out. Please tap again.',
-    failed: de ? 'Verbindung fehlgeschlagen.' : 'Connection failed.',
-    incomplete: de ? 'Anfrage unvollständig. Bitte in der App erneut starten.' : 'Incomplete request. Please start again in the app.',
+    title: pick(`Anmeldung für ${name}`, `Iniciar sesión en ${name}`, `Sign in to ${name}`),
+    hint: pick(
+      'Nach der Passkey-Anmeldung geht es zurück zur App. Dort bist du angemeldet und kannst deine Wallet nutzen.',
+      'Después de iniciar sesión con tu passkey vuelves a la app, con la sesión iniciada y tu cartera lista para usar.',
+      'After signing in with your passkey you go back to the app, signed in and ready to use your wallet.',
+    ),
+    go: pick(`Zurück zu ${name}`, `Volver a ${name}`, `Back to ${name}`),
+    dismiss: pick('Nicht jetzt', 'Ahora no', 'Not now'),
+    signin: pick('Bitte zuerst mit deinem Passkey anmelden.', 'Primero inicia sesión con tu passkey.', 'Please sign in with your passkey first.'),
+    busy: pick('Verbinde …', 'Conectando …', 'Connecting …'),
+    ready: pick(`Angemeldet. Tippe auf „Zurück zu ${name}“.`, `Sesión iniciada. Toca “Volver a ${name}”.`, `Signed in. Tap “Back to ${name}”.`),
+    timeout: pick('Zeitüberschreitung. Bitte noch einmal tippen.', 'Se ha agotado el tiempo. Toca de nuevo.', 'Timed out. Please tap again.'),
+    failed: pick('Verbindung fehlgeschlagen.', 'La conexión ha fallado.', 'Connection failed.'),
+    incomplete: pick('Anfrage unvollständig. Bitte in der App erneut starten.', 'Solicitud incompleta. Empieza de nuevo en la app.', 'Incomplete request. Please start again in the app.'),
   }[key];
 }
 
@@ -4199,7 +4201,7 @@ async function confirmAppLogin(fromAuto) {
       setTimeout(() => { location.href = done.redirect; }, 400);
       return;
     }
-    setMsg(msg, 'Keine Rückleitung möglich.', false);
+    setMsg(msg, t('app.noRedirect'), false);
   } catch (err) {
     if (btn) btn.disabled = false;
     // Safari verlangt oft einen Tipp für den Passkey: Button anbieten statt Fehler.
