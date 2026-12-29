@@ -30,6 +30,25 @@
     </div>
     <!-- ===== Onboarding / Login ===== -->
     <section id="view-auth" class="view hidden">
+      <!-- Nur am PC ohne Passkey-PRF: ersetzt dort den kleinen Gerätecheck im Formular. -->
+      <div id="pc-noprf" class="pc-noprf hidden" role="alert">
+        <h2><span aria-hidden="true">⚠️</span> <span data-i18n="pc.title">Dieser PC kann dein Wallet nicht öffnen</span></h2>
+        <p data-i18n="pc.why">Diesem Browser oder PC fehlt eine Passkey-Funktion (PRF). So geht es weiter:</p>
+        <div class="pc-noprf-ways">
+          <div class="pc-noprf-way">
+            <strong data-i18n="pc.phone">Am Handy öffnen</strong>
+            <div id="pc-noprf-qr" class="prf-fail-qr" aria-hidden="true"></div>
+            <p class="small" data-i18n="pc.phoneText">QR-Code mit der Kamera scannen und dort anmelden oder ein Konto anlegen.</p>
+          </div>
+          <div class="pc-noprf-way">
+            <strong data-i18n="pc.ext">Am PC bleiben</strong>
+            <p class="small" data-i18n="pc.extText">Die Browser-Erweiterung IOTA Wallet für Chrome, Edge und Brave braucht diese Funktion nicht.</p>
+            <a class="pc-noprf-btn" href="https://chromewebstore.google.com/detail/iota-wallet/iidjkmdceolghepehaaddojmnjnkkija" target="_blank" rel="noopener" data-i18n="desk.link">IOTA Wallet installieren</a>
+            <p class="small muted" data-i18n="desk.same"></p>
+          </div>
+        </div>
+        <p class="small muted" data-i18n="pc.windows">Windows: Ab Version 24H2 kann es auch direkt hier klappen.</p>
+      </div>
       <div class="hero">
         <div class="hero-logo"><span class="hero-bar"></span><span class="hero-sun"></span></div>
         <h1 data-i18n="app.tagline">Deine Wallet. Dein Gesicht ist der Schlüssel.</h1>

@@ -532,6 +532,28 @@ textarea:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3
 .prf-status--checking .prf-status-icon { color: var(--muted); }
 button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* ---------- PC ohne PRF: großes Banner ganz oben ---------- */
+.pc-noprf {
+  margin: 0 0 20px; padding: 20px 22px;
+  border-radius: var(--radius); border: 2px solid var(--orange); background: var(--orange-soft);
+}
+.pc-noprf h2 { margin: 0 0 6px; font-size: 1.35rem; line-height: 1.25; }
+.pc-noprf p { margin: 0 0 10px; line-height: 1.45; }
+.pc-noprf > p:last-child { margin: 12px 0 0; }
+.pc-noprf-ways { display: grid; gap: 12px; }
+.pc-noprf-way { padding: 14px 16px; border-radius: 14px; background: rgba(0, 0, 0, 0.35); }
+.pc-noprf-way strong { display: block; margin-bottom: 8px; font-size: 1.05rem; }
+.pc-noprf-way p:last-child { margin-bottom: 0; }
+.pc-noprf-btn {
+  display: block; margin: 0 0 12px; padding: 12px 16px; border-radius: 999px; text-align: center;
+  background: linear-gradient(90deg, var(--orange), var(--orange-hi));
+  color: #1a1005; font-weight: 800; text-decoration: none;
+}
+@media (min-width: 820px) {
+  .pc-noprf { width: 760px; margin-left: calc(50% - 380px); }
+  .pc-noprf-ways { grid-template-columns: 1fr 1fr; }
+}
+
 /* ---------- Wallet-Setup Schritt 2 (iPhone doppelte Bestätigung) ---------- */
 .wallet-setup-step {
   margin: 14px 0 4px;

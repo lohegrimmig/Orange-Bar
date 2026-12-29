@@ -83,7 +83,7 @@ Die Antwort soll `ok: true` und die neue `version` zeigen. Installierte Apps lad
 
 ## Automatischer Deploy
 
-Der Workflow [.github/workflows/deploy.yml](https://github.com/lohegrimmig/Orange-Bar/blob/main/.github/workflows/deploy.yml) läuft bei **jedem Push auf `main`** (oder manuell): Tests → SSH → `git reset --hard origin/main` → Neustart → Health-Check, bei Fehler Rollback.
+Der Workflow [.github/workflows/deploy.yml](https://github.com/lohegrimmig/Orange-Bar/blob/main/.github/workflows/deploy.yml) läuft bei **jedem Push auf `main`** (oder manuell), braucht aber die Secrets unten. Fehlen sie, bricht er ab und du deployst [von Hand](#update). Ablauf: Tests → SSH → `git reset --hard origin/main` → Neustart → Health-Check, bei Fehler Rollback.
 
 | Repo-Secret | Zweck |
 |---|---|
