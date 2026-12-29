@@ -44,6 +44,7 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ## v1.7.2 (December 2026) — Clear notice on PCs without PRF
 
 - On a PC without passkey PRF, a large notice now appears at the top of the sign-in page. It offers a QR code for the phone and the IOTA Wallet browser extension.
+- This notice and the texts for enabling passkeys are now available in Spanish too.
 
 ## v1.7.1 (December 2026) — Additional passkeys can send
 

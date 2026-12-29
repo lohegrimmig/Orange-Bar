@@ -45,6 +45,7 @@ In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr*
 ## v1.7.2 (Dezember 2026) — Deutlicher Hinweis am PC ohne PRF
 
 - Am PC ohne Passkey-PRF steht jetzt ein großer Hinweis ganz oben auf der Anmeldeseite, mit QR-Code fürs Handy und der Browser-Erweiterung IOTA Wallet.
+- Diese Hinweise und die zum Freischalten von Passkeys gibt es jetzt auch auf Spanisch.
 
 ## v1.7.1 (Dezember 2026) — Zusätzliche Passkeys können senden
 
