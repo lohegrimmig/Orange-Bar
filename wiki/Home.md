@@ -26,4 +26,4 @@ Standard ist **Non-Custodial**: Der Server signiert keine Nutzer-Transaktionen (
 - Agent-Token und Agent-Station für KI-Agenten
 - 16 Sprachen, Startsprache Englisch
 
-Stand dieses Wikis: **v1.7.2**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).
+Stand dieses Wikis: **v1.7.3**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).

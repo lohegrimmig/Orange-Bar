@@ -26,4 +26,4 @@ El modo estándar es **Non-Custodial**: el servidor no firma transacciones de us
 - Token de agente y estación de agente para agentes de IA
 - 16 idiomas, idioma inicial inglés
 
-Versión de esta wiki: **v1.7.2**. Los cambios de cada versión están en el [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md) (en inglés).
+Versión de esta wiki: **v1.7.3**. Los cambios de cada versión están en el [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md) (en inglés).

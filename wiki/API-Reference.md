@@ -1,6 +1,6 @@
 🌐 [Deutsch](API-Referenz) · **English** · [Español](Referencia-API)
 
-All paths from [server/routes](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/routes/wallet.js) and [server/index.js](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/index.js), as of v1.7.2.
+All paths from [server/routes](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/routes/wallet.js) and [server/index.js](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/index.js), as of v1.7.3.
 
 **Auth:** **–** open · **Session** login cookie · **Bearer** agent token with the named scope.
 

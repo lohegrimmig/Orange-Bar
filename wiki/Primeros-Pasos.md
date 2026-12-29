@@ -6,11 +6,11 @@ Para usuarios. Abre **[wallet.mintlylab.com](https://wallet.mintlylab.com)**. Ah
 
 1. Abre la wallet y elige un **nombre de usuario** (3–32 caracteres: a–z, 0–9, punto, guion bajo, guion).
 2. Toca **«Crear cuenta con passkey»** y confirma con la cara, la huella digital o el código del dispositivo.
-3. Puede que tengas que confirmar una vez más («Confirm once more», confirmar otra vez). En el iPhone es normal.
+3. Puede que tengas que confirmar una vez más («Confirmar una vez más»). En el iPhone es normal.
 
 En el modo estándar tu dispositivo debe admitir **passkey PRF**. La pantalla de inicio de sesión lo comprueba y te muestra el resultado. Si no funciona, consulta las [preguntas frecuentes](Preguntas-Frecuentes).
 
-**Usar una wallet IOTA existente:** antes de crear la cuenta, despliega «Use an existing IOTA wallet (optional)» (usar una wallet IOTA existente, opcional) y pega la clave privada (`iotaprivkey1…`, solo Ed25519). La dirección sigue siendo la misma. Esto solo es posible para una cuenta **nueva**.
+**Usar una wallet IOTA existente:** antes de crear la cuenta, despliega «Usar una cartera IOTA existente (opcional)» y pega la clave privada (`iotaprivkey1…`, solo Ed25519). La dirección sigue siendo la misma. Esto solo es posible para una cuenta **nueva**.
 
 **Instalar como app:** Android: «Añadir a pantalla de inicio». iPhone: Compartir → «Añadir a pantalla de inicio».
 
@@ -28,8 +28,8 @@ Toca **«Ya tengo una passkey»**. Si ninguna passkey coincide, revisa el nombre
 ## NFT
 
 - En la pestaña **NFT**, toca un NFT para enviarlo (o usa **Enviar → NFT**).
-- **Destruir:** marca la casilla «Send to burn address (destroy NFT)» (enviar a la dirección de quema, destruir el NFT). La wallet vuelve a preguntar.
-- **Destruir varios:** «Destroy several …» (destruir varios), marca hasta 50 NFT y toca «Destroy marked NFTs» (destruir los NFT marcados).
+- **Destruir:** marca la casilla «Enviar a la dirección de quema (destruir NFT)». La wallet vuelve a preguntar.
+- **Destruir varios:** «Destruir varios …», marca hasta 50 NFT y toca «Destruir NFT marcados».
 
 ⚠️ Los NFT destruidos se pierden **para siempre**.
 
@@ -37,7 +37,7 @@ Toca **«Ya tengo una passkey»**. Si ninguna passkey coincide, revisa el nombre
 
 Si tu PC no puede usar una passkey con PRF, usa allí la extensión de navegador **IOTA Wallet** (Chrome, Edge, Brave). Así tienes la misma dirección en ambos:
 
-- **De Orange-Bar al PC:** *Más → Seguridad → «Show private key»* (mostrar clave privada) e impórtala en la IOTA Wallet.
+- **De Orange-Bar al PC:** *Más → Seguridad → «Mostrar clave privada»* e impórtala en la IOTA Wallet.
 - **De la IOTA Wallet a Orange-Bar:** pega su clave privada al crear una cuenta nueva (ver arriba).
 
 ⚠️ Quien tenga tu clave privada puede vaciar toda tu wallet, incluso sin passkey. No la compartas nunca y no hagas capturas de pantalla.

@@ -13,11 +13,11 @@ En el modo estándar no bastan las passkeys: hace falta **PRF**. Si falta en el 
 
 Puede ocurrir al crear la cuenta, sobre todo en el iPhone. Es normal.
 
-## «No matching passkey» (no hay ninguna passkey que coincida)
+## «No hay ninguna passkey que coincida»
 
 Revisa el nombre de usuario o deja el campo vacío y elige una passkey de este dispositivo.
 
-## «Not enough balance for the amount plus gas» (saldo insuficiente para el importe y el gas)
+## «No hay saldo suficiente para el importe más el gas (comisión de red)»
 
 Al importe se suma la comisión de red. Recarga saldo; en los pagos de juegos puede que haya «Obtener gas».
 
@@ -25,7 +25,7 @@ Al importe se suma la comisión de red. Recarga saldo; en los pagos de juegos pu
 
 Comprueba la **red** (arriba a la derecha). La dirección es la misma en todas, el saldo y los NFT no.
 
-## «No encrypted key for this passkey on this device» (no hay clave cifrada para esta passkey)
+## «No hay ninguna clave cifrada para esta passkey en este dispositivo»
 
 Estás usando una passkey para la que no hay ninguna clave de wallet guardada. Usa la passkey con la que creaste la wallet. La otra la habilitas en *Más → Tus dispositivos y passkeys* con «Activar envío». Consulta [Recuperación](Primeros-Pasos#recuperación).
 
@@ -43,13 +43,13 @@ La dirección del proyecto debe coincidir exactamente: con `https://`, sin ruta.
 
 ## Juego: «Projekt-ID oder Secret falsch» (ID del proyecto o secret incorrectos)
 
-Genera en el proyecto un «New secret» (nuevo secret) y regístralo en tu servidor.
+Genera en el proyecto un «Nuevo secreto» y regístralo en tu servidor.
 
 ## Juego: tras el pago, el jugador se queda en la wallet
 
 En modo redirección, la dirección de retorno debe estar en el proyecto o en `ORANGE_TRUSTED_APPS`.
 
-## «This app is not approved for this wallet» (esta app no está autorizada para esta wallet)
+## «Esta app no está autorizada para esta cartera»
 
 El operador debe añadir la app a `ORANGE_TRUSTED_APPS` y reiniciar la wallet.
 

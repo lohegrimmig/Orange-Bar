@@ -26,4 +26,4 @@ The default is **non-custodial**: the server does not sign user transactions ([W
 - Agent tokens and agent station for AI agents
 - 16 languages, default language English
 
-This wiki describes **v1.7.2**. Changes per version are listed in the [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md) (German: [README.de.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md)).
+This wiki describes **v1.7.3**. Changes per version are listed in the [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md) (German: [README.de.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md)).
