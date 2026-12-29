@@ -1,6 +1,6 @@
 # Orange-Bar – Sicherheit
 
-Stand: **v1.7.0 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
+Stand: **v1.7.1 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
 und v1.2.5 behobenen Lücken, die **noch offenen** Punkte mit Anleitungen, Schritt-für-Schritt-
 Hilfen für Betreiber und eine Checkliste zusammen.
 

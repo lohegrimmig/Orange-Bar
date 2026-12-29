@@ -13,7 +13,7 @@ import {
   getCredentialById, getCredentialsByUser, updateCredentialCounter,
   insertChallenge, getChallenge, deleteChallenge,
   getPayRequest, updatePayRequestStatus, setUserNetwork, getProject,
-  getSelfCustodyKeys, getWalletByUser, now,
+  getSelfCustodyKey, getSelfCustodyKeys, getWalletByUser, now,
 } from '../db.js';
 import {
   getAddress, getBalance, getOwnedObjects, getActivity,
@@ -391,12 +391,17 @@ walletRouter.post('/custody/enable', requireServerKey, (req, res) => {
   res.json({ ok: true });
 });
 
-// Weiteres Gerät hinterlegen (Seed via Backup importiert, mit dessen PRF verschlüsselt).
+// Weiteren Passkey zum Senden freischalten (Seed im Browser mit dessen PRF verschlüsselt).
+// Ein vorhandener Schlüssel wird nie ersetzt: Der Server kann den Inhalt nicht prüfen, und
+// eine gestohlene Session könnte die Wallet sonst mit einem kaputten Blob aussperren.
 walletRouter.post('/custody/enroll', (req, res) => {
   const { credentialId, wrapped } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
   if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
+  if (getSelfCustodyKey.get(req.user.id, cred.id)) {
+    return res.status(409).json({ error: 'Dieser Passkey kann schon senden.' });
+  }
   try {
     enrollSelfCustodyDevice(req.user.id, cred.id, wrapped);
     res.json({ ok: true });

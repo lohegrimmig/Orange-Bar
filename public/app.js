@@ -1680,7 +1680,11 @@ async function onPushToggle() {
 async function loadCredentials() {
   const box = $('#cred-list');
   try {
-    const { credentials } = await api('/api/auth/credentials');
+    const [{ credentials }, custody] = await Promise.all([
+      api('/api/auth/credentials'),
+      api('/api/wallet/custody').catch(() => null), // Liste auch ohne diese Angabe zeigen
+    ]);
+    const withKey = custody?.selfCustody ? new Set(custody.keys.map((k) => k.credential_id)) : null;
     box.innerHTML = '';
     for (const c of credentials) {
       const div = document.createElement('div');
@@ -1696,6 +1700,16 @@ async function loadCredentials() {
         <button class="cred-del ghost small" data-i18n-title="cred.remove" title="${t('cred.remove')}">✕</button>`;
       div.querySelector('.cred-label').textContent = label;
       div.querySelector('.cred-del').addEventListener('click', () => removeCredential({ ...c, label }));
+      if (withKey && !withKey.has(c.id)) {
+        const note = document.createElement('div');
+        note.className = 'small cred-nokey';
+        note.textContent = t('cred.noSend');
+        const btn = document.createElement('button');
+        btn.className = 'secondary small cred-enable';
+        btn.textContent = t('cred.enableSend');
+        btn.addEventListener('click', () => onEnableSending(c.id, btn));
+        div.querySelector('.cred-main').append(note, btn);
+      }
       box.appendChild(div);
     }
     if (!credentials.length) box.innerHTML = `<p class="muted small">${t('cred.none')}</p>`;
@@ -1704,15 +1718,87 @@ async function loadCredentials() {
   }
 }
 
+/** PRF-Ausgabe des neuen Passkeys, falls der zweite Schritt einen weiteren Tap braucht (iOS). */
+let pendingEnroll = null;
+let pendingEnrollTimer = null;
+
+function setPendingEnroll(out) {
+  clearTimeout(pendingEnrollTimer);
+  pendingEnroll?.prf.fill(0);
+  pendingEnroll = out;
+  if (out) pendingEnrollTimer = setTimeout(() => setPendingEnroll(null), 120_000);
+}
+
+/**
+ * Hinterlegt den Wallet-Schlüssel für einen weiteren Passkey. Ein Passkey, der schon
+ * senden kann, öffnet den Schlüssel; der neue verschlüsselt ihn. Alles auf dem Gerät.
+ */
+async function enableSending(credentialId) {
+  const msg = $('#cred-msg');
+  if (pendingEnroll?.credentialId !== credentialId) {
+    setMsg(msg, t('cred.confirmNew'), true);
+    const out = await getPrfOutput([credentialId]);
+    if (!out) throw new Error(t('cred.newNoPrf'));
+    setPendingEnroll(out);
+  }
+  const newPrf = pendingEnroll.prf.slice();
+  let seed = null;
+  try {
+    const { keys } = await api('/api/wallet/custody');
+    setMsg(msg, t('cred.confirmOld'), true);
+    const old = await getPrfOutput(keys.map((k) => k.credential_id));
+    if (!old) throw new Error(t('sc.noprf'));
+    const row = keys.find((k) => k.credential_id === old.credentialId);
+    if (!row) throw new Error(t('sc.nokey'));
+    seed = await unwrapSeed(row.wrapped, old.prf);
+    const wrapped = await wrapSeed(seed, newPrf);
+    // Gegenprobe: Der neue Blob muss sich öffnen lassen und zu dieser Wallet gehören.
+    const check = await unwrapSeed(wrapped, newPrf);
+    const address = await addressFromSeed(check);
+    check.fill(0);
+    if (state.address && address !== state.address) throw new Error(t('sc.nokey'));
+    await api('/api/wallet/custody/enroll', { credentialId, wrapped });
+    setPendingEnroll(null);
+  } finally {
+    seed?.fill(0);
+    newPrf.fill(0);
+  }
+  setMsg(msg, t('cred.sendReady'), true);
+}
+
+async function onEnableSending(credentialId, btn) {
+  btn.disabled = true;
+  try {
+    await enableSending(credentialId);
+    buzz(20);
+  } catch (err) {
+    setMsg($('#cred-msg'), authErrorMessage(err));
+  }
+  loadCredentials();
+}
+
 async function addPasskey() {
   setMsg($('#cred-msg'), '');
   const label = prompt(t('cred.namePrompt'), '') || undefined;
   try {
-    const { challengeId, options } = await api('/api/auth/credentials/add/options', { label });
-    const response = await createPasskey(options);
+    const [{ challengeId, options }, { selfCustody }] = await Promise.all([
+      api('/api/auth/credentials/add/options', { label }),
+      api('/api/wallet/custody'),
+    ]);
+    const response = await createPasskey(selfCustody ? withPrfEval(options) : options);
     await api('/api/auth/credentials/add/verify', { challengeId, response });
     buzz(20);
     toast(t('cred.added'));
+    if (selfCustody) {
+      // Anmelden geht jetzt schon. Klappt der zweite Teil nicht, bleibt der Knopf in der Liste.
+      const out = prfOutFromCredResponse(response);
+      if (out) setPendingEnroll({ prf: out.prf, credentialId: response.id });
+      try {
+        await enableSending(response.id);
+      } catch (err) {
+        setMsg($('#cred-msg'), `${t('cred.sendPending')} (${authErrorMessage(err)})`);
+      }
+    }
     loadCredentials();
   } catch (err) {
     if (err.name === 'NotAllowedError') return setMsg($('#cred-msg'), t('pay.reject'));
