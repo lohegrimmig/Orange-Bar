@@ -34,7 +34,7 @@ Bei Wiederholungen nach Fehlern denselben `idempotencyKey` mitschicken, dann wir
       "command": "node",
       "args": ["mcp/orange-bar-mcp.js"],
       "env": {
-        "ORANGE_BAR_URL": "https://wallet.deineapp.com",
+        "ORANGE_BAR_URL": "https://wallet.mintlylab.com",
         "ORANGE_BAR_AGENT_TOKEN": "oba_…"
       }
     }

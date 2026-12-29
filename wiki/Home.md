@@ -4,6 +4,8 @@ Orange-Bar ist eine Passkey-Wallet für **IOTA und NFTs** (IOTA Rebased) als ins
 
 Standard ist **Non-Custodial**: Der Server signiert keine Nutzer-Transaktionen ([Wallet-Modi](Wallet-Modi)).
 
+👉 **Direkt loslegen: [wallet.mintlylab.com](https://wallet.mintlylab.com)**. Das ist die gehostete Orange-Bar für Nutzer und Spiele. Selbst hosten ist möglich, aber [nur in wenigen Fällen sinnvoll](Selbst-hosten#lohnt-sich-das-für-dich).
+
 ## Wo fange ich an?
 
 | Du bist … | Start |
@@ -22,4 +24,4 @@ Standard ist **Non-Custodial**: Der Server signiert keine Nutzer-Transaktionen (
 - Agent-Token und Agent-Station für KI-Agenten
 - 16 Sprachen, Startsprache Englisch
 
-Stand dieses Wikis: **v1.7.0**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).
+Stand dieses Wikis: **v1.7.1**. Änderungen je Version stehen im [README](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.de.md) (Englisch: [README.md](https://github.com/lohegrimmig/Orange-Bar/blob/main/README.md)).

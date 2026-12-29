@@ -18,7 +18,7 @@ Identity ist eine **Demo** für Altersbeschränkungen in Barkeeper-Projekten.
 **Spiel:**
 
 ```js
-const ob = new OrangeBar('https://wallet.deineapp.com', { projectId: 'proj_…' });
+const ob = new OrangeBar('https://wallet.mintlylab.com', { projectId: 'proj_…' });
 const r = await ob.requestVerification({ policy: 'age18' });
 if (r.status === 'verified') { /* Inhalt freischalten */ }
 ```

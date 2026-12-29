@@ -1,4 +1,4 @@
-Alle Pfade aus [server/routes](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/routes/wallet.js) und [server/index.js](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/index.js), Stand v1.7.0.
+Alle Pfade aus [server/routes](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/routes/wallet.js) und [server/index.js](https://github.com/lohegrimmig/Orange-Bar/blob/main/server/index.js), Stand v1.7.1.
 
 **Auth:** **–** offen · **Session** Login-Cookie · **Bearer** Agent-Token mit dem genannten Scope.
 
@@ -46,7 +46,7 @@ Alle mit Session.
 | GET | `/api/wallet/custody` | Self-Custody-Status |
 | POST | `/api/wallet/custody/export/options`, `…/export/verify` | Schlüssel für den Umstieg herausgeben (nur mit Server-Schlüssel) |
 | POST | `/api/wallet/custody/enable` | Self-Custody aktivieren |
-| POST | `/api/wallet/custody/enroll` | verschlüsselten Schlüssel für weiteren Passkey ablegen (von der App derzeit nicht genutzt) |
+| POST | `/api/wallet/custody/enroll` | weiteren Passkey zum Senden freischalten (ersetzt nie einen vorhandenen Schlüssel) |
 
 ## Zahlungen und App-Login
 

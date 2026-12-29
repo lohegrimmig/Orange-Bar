@@ -1,4 +1,4 @@
-Für Nutzer. Die Adresse der Wallet bekommst du vom Betreiber, zum Beispiel `https://wallet.deineapp.com`.
+Für Nutzer. Öffne **[wallet.mintlylab.com](https://wallet.mintlylab.com)**. Dort läuft die gehostete Orange-Bar, du musst nichts selbst betreiben. Betreibt jemand eine eigene Orange-Bar, bekommst du die Adresse von dort. Konten gelten immer nur für die Adresse, unter der du sie angelegt hast.
 
 ## Wallet anlegen
 
@@ -46,7 +46,7 @@ Kann dein PC keinen Passkey mit PRF, nimm dort die Browser-Erweiterung **IOTA Wa
 
 - **Synchronisierter Passkey** (z. B. über iCloud-Schlüsselbund, Bitwarden oder Proton Pass): Ob er auf deinem neuen Gerät ankommt und dort PRF kann, hängt von Gerät und Passkey-Speicher ab.
 - **Privaten Schlüssel sicher aufbewahren** (siehe oben). Damit kommst du über die IOTA Wallet wieder an dein Guthaben. In ein neues Konto auf **derselben** Orange-Bar lässt er sich nicht importieren, solange das alte Konto dort besteht: Jede Adresse kann dort nur zu einem Konto gehören.
-- **Weiterer Passkey** (*Mehr → Deine Geräte & Passkeys*): damit kannst du dich anmelden. Der letzte Passkey lässt sich nicht löschen. **Achtung:** Im Standard-Modus hinterlegt die App für einen neu hinzugefügten Passkey derzeit keinen verschlüsselten Wallet-Schlüssel. Verlass dich zum **Senden** nicht allein darauf.
+- **Weiterer Passkey** (*Mehr → Deine Geräte & Passkeys → „＋ Weiteres Gerät hinzufügen“*): Bestätige mit dem neuen Passkey und mit einem, der schon senden kann. Danach kann auch der neue senden, wenn er PRF unterstützt. Steht in der Liste **„Kann nur anmelden, noch nicht senden“**, tippe auf **„Senden freischalten“**. Dafür brauchst du den alten Passkey noch, also erledige das rechtzeitig. Der letzte Passkey und der einzige, der senden kann, lassen sich nicht entfernen.
 
 ## Zwei-Faktor (2FA)
 

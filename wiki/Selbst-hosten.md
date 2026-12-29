@@ -1,3 +1,21 @@
+## Lohnt sich das für dich?
+
+**Meist nicht.** Für Nutzer und Spiele ist die gehostete Wallet unter [wallet.mintlylab.com](https://wallet.mintlylab.com) die einfachere Wahl. Für dein Spiel reicht dort ein [Projekt](App-einbinden).
+
+| Gehostete Wallet | Eigene Wallet |
+|---|---|
+| ein Konto für alle Apps dort | eigenes Konto, normalerweise auch eigene Adresse |
+| nichts zu betreiben | Updates, Backups, Master-Key, Impressum und Datenschutz liegen bei dir |
+| Regeln und freigegebene Apps bestimmt der Betreiber | bestimmst du |
+| du vertraust dem Betreiber und seinem Server | du kontrollierst Server, Daten und ausgelieferten Code |
+
+Selbst hosten lohnt sich, wenn du
+
+- eigene Regeln brauchst, etwa wer Projekte anlegen darf oder welche Apps im Popup Transaktionen und Nachrichten vorlegen dürfen,
+- nicht von einem fremden Server abhängen willst,
+- Nutzerdaten und Marke unter deiner eigenen Domain haben willst,
+- Orange-Bar testen oder weiterentwickeln willst (dafür reicht [lokal](#lokal-starten)).
+
 ## Voraussetzungen
 
 - Node.js 20 oder neuer

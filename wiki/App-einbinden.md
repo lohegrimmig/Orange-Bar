@@ -1,4 +1,6 @@
-Für Entwickler. Für eigene Projekte muss der Wallet-Betreiber nichts eintragen, und der Einbau kostet nichts. Fertiger Code mit deinen Werten: `/einbinden.html` auf der Wallet, z. B. `https://wallet.deineapp.com/einbinden.html`.
+Für Entwickler. Für eigene Projekte muss der Wallet-Betreiber nichts eintragen, und der Einbau kostet nichts. Du brauchst **keine eigene Wallet**: Leg dein Projekt auf der gehosteten Orange-Bar an. Fertiger Code: [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).
+
+Die Beispiele nutzen die gehostete Wallet. Mit [eigener Instanz](Selbst-hosten) setzt du deren Adresse ein.
 
 ## Projekt anlegen
 
@@ -13,9 +15,9 @@ Wer Projekte anlegen darf, bestimmt der Betreiber (`ORANGE_BARKEEPER_MODE`). Pro
 Auf der Spielseite:
 
 ```html
-<script src="https://wallet.deineapp.com/sdk/orange-bar-sdk.js"></script>
+<script src="https://wallet.mintlylab.com/sdk/orange-bar-sdk.js"></script>
 <script>
-  const ob = new OrangeBar('https://wallet.deineapp.com', { projectId: 'proj_…' });
+  const ob = new OrangeBar('https://wallet.mintlylab.com', { projectId: 'proj_…' });
   const back = ob.checkLogin();               // nach der Rückkehr
   if (back?.code) fetch('/mein-login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -28,7 +30,7 @@ Auf der Spielseite:
 Auf deinem Server:
 
 ```js
-const r = await fetch('https://wallet.deineapp.com/api/app-login/token', {
+const r = await fetch('https://wallet.mintlylab.com/api/app-login/token', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ projectId: 'proj_…', secret: process.env.ORANGE_BAR_SECRET, code }),
 });
@@ -70,9 +72,9 @@ Optional und kostenlos: Auf deiner Webseite `/.well-known/orange-bar.txt` mit de
 
 ## Popup-Zugang für eigene Apps
 
-Nur für Apps, die der Betreiber in `ORANGE_TRUSTED_APPS` einträgt. Sie können die Adresse erfragen und **Transaktionen und Nachrichten** zur Unterschrift vorlegen, jede mit eigener Passkey-Bestätigung.
+Nur für Apps, die der Betreiber der Wallet in `ORANGE_TRUSTED_APPS` einträgt. Sie können die Adresse erfragen und **Transaktionen und Nachrichten** zur Unterschrift vorlegen, jede mit eigener Passkey-Bestätigung.
 
-1. `window.open('https://wallet.deineapp.com/?connect_app=1', 'orange-bar', 'popup')`
+1. `window.open('https://wallet.mintlylab.com/?connect_app=1', 'orange-bar', 'popup')`
 2. Wallet → App: `{ type: 'orange-bar:ready' }`
 3. App → Wallet: `{ type: 'orange-bar:request', id, method, params }`
 4. Wallet → App: `{ type: 'orange-bar:response', id, result }` oder `error`
