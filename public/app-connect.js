@@ -5,6 +5,10 @@
 //   App    → Wallet { type: 'orange-bar:request', id, method, params }
 //   Wallet → App   { type: 'orange-bar:response', id, result | error: { code, message } }
 //
+// Ohne Verbindung zum Fenster der App (Android öffnet statt des Popups die installierte Wallet) steht die
+// Anfrage im Fragment: /?connect_app=1#ob=<base64url-JSON { id, method, params, returnUrl }>.
+// Zurück geht es dann per Weiterleitung auf returnUrl#ob_response=<base64url-JSON>, nur zu freigegebenen Apps.
+//
 // Die Herkunft der App bestätigt der Browser (event.origin). Verschickt wird nur die Adresse
 // oder eine Unterschrift; die Transaktion führt die App selbst aus.
 
@@ -15,6 +19,22 @@ export function readableMessage(bytes) {
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return null; }
   return !text.trim() || /^\s*orange-bar/i.test(text) ? null : text;
+}
+
+export const encodePayload = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** Anfrage aus dem Fragment; null, wenn keine gültige darin steht. Die Herkunft ist die der Rückkehr-Adresse. */
+export function requestFromHash(hash) {
+  if (!hash.startsWith('#ob=')) return null;
+  try {
+    const bytes = Uint8Array.from(atob(hash.slice(4).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const { id, method, params, returnUrl } = JSON.parse(new TextDecoder().decode(bytes));
+    const url = new URL(returnUrl);
+    if (typeof id !== 'string' || !METHODS.includes(method) || !/^https?:$/.test(url.protocol)) return null;
+    url.hash = '';
+    return { id, method, params: params || {}, origin: url.origin, returnUrl: url.href };
+  } catch { return null; }
 }
 
 /** '0xabc…::pool::place_bet' → 'pool::place_bet' */
@@ -34,8 +54,11 @@ export const shortType = (type) => String(type).split('<')[0].split('::').pop();
  * @param {(kind: 'transaction'|'message', bytes: Uint8Array) => Promise<string>} deps.sign  mit Passkey
  */
 export function createAppConnect({ api, t, fmtIota, b64ToU8, getAddress, onLoginNeeded, sign }) {
+  // Eine schon offene Wallet bekommt die nächste Anfrage nur als neues Fragment.
+  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#ob=')) location.reload(); });
   const app = window.opener;
-  if (!app || new URLSearchParams(location.search).get('connect_app') !== '1') return { show() {} };
+  const linked = app ? null : requestFromHash(location.hash);
+  if ((!app && !linked) || new URLSearchParams(location.search).get('connect_app') !== '1') return { show() {} };
 
   let request = null; // { id, method, params, origin }
   let shown = null; // show() kommt nach der Anfrage und nach der Anmeldung, die Vorschau nur einmal
@@ -43,8 +66,14 @@ export function createAppConnect({ api, t, fmtIota, b64ToU8, getAddress, onLogin
   const text = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => v), t(key));
 
   function reply(body) {
-    app.postMessage({ type: 'orange-bar:response', id: request.id, ...body }, request.origin);
+    const { id, origin, returnUrl } = request;
     request = null;
+    if (!app) {
+      history.replaceState({}, '', location.pathname); // „Zurück“ soll nicht noch einmal fragen
+      location.href = `${returnUrl}#ob_response=${encodePayload({ id, ...body })}`;
+      return;
+    }
+    app.postMessage({ type: 'orange-bar:response', id, ...body }, origin);
     window.close();
     sheet.classList.add('hidden'); // falls der Browser das Fenster offen lässt
   }
@@ -131,6 +160,25 @@ export function createAppConnect({ api, t, fmtIota, b64ToU8, getAddress, onLogin
     } catch (err) {
       setMsg(err.message);
     }
+  }
+
+  if (linked) {
+    void (async () => {
+      const { trustedApps = [] } = await api('/api/config');
+      if (trustedApps.includes(linked.origin)) {
+        request = linked;
+        return show();
+      }
+      // Nicht freigegeben: nur anzeigen, nie dorthin weiterleiten.
+      document.getElementById('app-request-title').textContent = new URL(linked.origin).host;
+      const msg = document.getElementById('app-request-msg');
+      msg.textContent = t('app.untrusted');
+      msg.className = 'msg err';
+      document.getElementById('app-request-ok').classList.add('hidden');
+      document.getElementById('app-request-cancel').onclick = () => sheet.classList.add('hidden');
+      sheet.classList.remove('hidden');
+    })().catch((err) => onLoginNeeded(err.message));
+    return { show };
   }
 
   window.addEventListener('message', async (ev) => {
