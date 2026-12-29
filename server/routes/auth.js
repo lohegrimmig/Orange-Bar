@@ -18,8 +18,9 @@ import {
   insertCredential, getCredentialById, getCredentialsByUser, updateCredentialCounter,
   countCredentialsByUser, deleteCredential, renameCredential,
   insertChallenge, getChallenge, deleteChallenge, now,
+  getSelfCustodyKeys, deleteSelfCustodyKey,
 } from '../db.js';
-import { createWalletForUser, getAddress } from '../wallet.js';
+import { createWalletForUser, getAddress, isSelfCustody } from '../wallet.js';
 import { createSession, destroySession, requireAuth } from '../session.js';
 import { useTotpCode } from '../totp-use.js';
 import { deriveSubkey } from '../crypto.js';
@@ -294,18 +295,24 @@ authRouter.post('/logout', (req, res) => {
 // Erlaubt, weitere Passkeys (z. B. iPad, Ersatzgerät) zum Konto hinzuzufügen,
 // damit man beim Geräteverlust nicht ausgesperrt ist.
 
+// Passkeys, die das Wallet öffnen können (Self-Custody). null = der Server hält den Schlüssel.
+const walletPasskeys = (userId) => (isSelfCustody(userId)
+  ? new Set(getSelfCustodyKeys.all(userId).map((k) => k.credential_id)) : null);
+
 // Liste der registrierten Passkeys des angemeldeten Nutzers. `label` ist nur
 // gesetzt, wenn der Nutzer das Gerät explizit umbenannt hat – ohne eigenen
 // Namen rendert das Frontend anhand von `backedUp` einen übersetzten
 // Standardnamen ("Dieses Gerät" / "Synchronisierter Passkey" o. Ä.), damit
 // die Sprache des jeweiligen Nutzers gilt statt einer serverseitigen Sprache.
 authRouter.get('/credentials', requireAuth, (req, res) => {
+  const walletReady = walletPasskeys(req.user.id);
   const creds = getCredentialsByUser.all(req.user.id).map((c) => ({
     id: c.id,
     label: c.label || null,
     deviceType: c.device_type,
     backedUp: !!c.backed_up,
     createdAt: c.created_at,
+    walletReady: walletReady ? walletReady.has(c.id) : true,
   }));
   res.json({ credentials: creds });
 });
@@ -395,6 +402,15 @@ authRouter.delete('/credentials/:id', requireAuth, (req, res) => {
   if (countCredentialsByUser.get(req.user.id).n <= 1) {
     return res.status(400).json({ error: 'Der letzte Passkey kann nicht entfernt werden – füge zuerst ein weiteres Gerät hinzu.' });
   }
+  // Anmelden reicht nicht: Ein verbleibender Passkey muss auch das Wallet öffnen können.
+  const ready = walletPasskeys(req.user.id);
+  if (ready && !getCredentialsByUser.all(req.user.id).some((c) => c.id !== cred.id && ready.has(c.id))) {
+    return res.status(400).json({
+      error: 'Nur dieser Passkey kann dein Wallet öffnen. Schalte zuerst einen anderen für das Wallet frei.',
+      code: 'last-wallet-passkey',
+    });
+  }
   deleteCredential.run(req.params.id, req.user.id);
+  deleteSelfCustodyKey.run(req.user.id, req.params.id);
   res.json({ ok: true });
 });

@@ -520,6 +520,11 @@
             damit du bei Verlust nie ausgesperrt bist.</p>
           <div id="cred-list" class="cred-list"><p class="muted small">…</p></div>
           <button id="btn-add-passkey" class="secondary" data-i18n="set.adddev">＋ Weiteres Gerät hinzufügen</button>
+          <details id="enroll-key" class="import-key hidden">
+            <summary data-i18n="cred.withKey">Keinen freigeschalteten Passkey mehr?</summary>
+            <p class="muted small" data-i18n="cred.withKeySub"></p>
+            <textarea id="enroll-key-input" class="key-input" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="iotaprivkey1…" aria-label="iotaprivkey1"></textarea>
+          </details>
           <p id="cred-msg" class="msg" role="status"></p>
         </div>
 

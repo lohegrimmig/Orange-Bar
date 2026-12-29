@@ -9,12 +9,12 @@ import { NANOS_PER_IOTA, fromBase64, toBase64 } from '@iota/iota-sdk/utils';
 import { decodeIotaPrivateKey } from '@iota/iota-sdk/cryptography';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
-import { addressFromEd25519PublicKey, walletSetupMessage, verifyAddressSignature } from './proof.js';
+import { addressFromEd25519PublicKey, walletSetupMessage, walletEnrollMessage, verifyAddressSignature } from './proof.js';
 import { encrypt, decrypt } from './crypto.js';
 import {
   insertWallet, getWalletByUser,
   getStation, insertStation, insertGasGrant,
-  setWalletSelfCustody, upsertSelfCustodyKey, setWalletPublicKey, now,
+  setWalletSelfCustody, upsertSelfCustodyKey, getSelfCustodyKey, setWalletPublicKey, now,
 } from './db.js';
 
 export { NANOS_PER_IOTA };
@@ -329,9 +329,18 @@ export function enableSelfCustody(userId, credentialId, wrappedB64) {
   setWalletSelfCustody.run(1, Buffer.alloc(0), userId);
 }
 
-/** Hinterlegt den PRF-verschlüsselten Seed für ein weiteres Gerät/Passkey. */
-export function enrollSelfCustodyDevice(userId, credentialId, wrappedB64) {
+/**
+ * Hinterlegt den PRF-verschlüsselten Seed für ein weiteres Gerät/Passkey. Die Signatur beweist, dass der
+ * Client den Seed wirklich hat: Eine gestohlene Session allein kann so keinen unbrauchbaren Schlüssel ablegen.
+ */
+export async function enrollSelfCustodyDevice(userId, credentialId, wrappedB64, proofSignature) {
   if (!isSelfCustody(userId)) throw new Error('Self-Custody ist nicht aktiv.');
+  const message = walletEnrollMessage({ rpId: config.rpId, userId, credentialId, wrapped: wrappedB64 });
+  if (!await verifyAddressSignature(message, proofSignature, getWalletByUser.get(userId).address)) {
+    throw new Error('Besitznachweis für das Wallet fehlt oder ist ungültig.');
+  }
+  // Einen funktionierenden Schlüssel nie überschreiben.
+  if (getSelfCustodyKey.get(userId, credentialId)) throw new Error('Dieser Passkey ist schon für das Wallet freigeschaltet.');
   upsertSelfCustodyKey.run(userId, credentialId, wrappedB64, now());
 }
 

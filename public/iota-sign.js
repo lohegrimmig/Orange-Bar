@@ -112,6 +112,11 @@ export async function signPersonalMessage(message, secretSeed) {
   return toBase64(serialized);
 }
 
+/** Muss exakt server/proof.js → walletEnrollMessage entsprechen. */
+export function walletEnrollMessage({ rpId, userId, credentialId, wrapped }) {
+  return `Orange-Bar wallet device\nrp:${rpId}\nuser:${userId}\npasskey:${credentialId}\nkey:${wrapped}`;
+}
+
 /** Muss exakt server/proof.js → walletSetupMessage entsprechen. */
 export function walletSetupMessage({ rpId, userId, address }) {
   return `Orange-Bar wallet setup\nrp:${rpId}\nuser:${userId}\naddress:${String(address).toLowerCase()}`;

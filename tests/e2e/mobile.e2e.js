@@ -434,10 +434,11 @@ const ios = await newDevice(DEVICES.iphone);
     assert(/letzte Passkey/i.test(result.body.error), `Falsche Meldung: ${result.body.error}`);
   });
 
+  let usb;
   await check('Zweites Gerät hinzufügen → Liste zeigt zwei Passkeys', async () => {
     // Zweiter virtueller Authenticator = Backup-Gerät/Sicherheitsschlüssel.
     // Chromium erlaubt nur EINEN internen Authenticator, daher 'usb'.
-    await ios.cdp.send('WebAuthn.addVirtualAuthenticator', {
+    usb = await ios.cdp.send('WebAuthn.addVirtualAuthenticator', {
       options: {
         protocol: 'ctap2', transport: 'usb',
         hasResidentKey: true, hasUserVerification: true,
@@ -451,6 +452,62 @@ const ios = await newDevice(DEVICES.iphone);
       { timeout: 15000 });
     await shot(page, 'iphone-09-devices');
   });
+
+  if (!E2E_CUSTODIAL) {
+    const readyIds = () => page.evaluate(async () => (await (await fetch('/api/auth/credentials')).json())
+      .credentials.filter((c) => c.walletReady).map((c) => c.id));
+    const message = (key) => page.waitForFunction((m) => document.querySelector('#cred-msg').textContent === m, t(key), { timeout: 10000 });
+    // Der virtuelle USB-Passkey bricht Abfragen für das andere Gerät sofort ab, statt zu warten. Dann hilft: keine Berührung.
+    const usbTouch = (enabled) => ios.cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: usb.authenticatorId, enabled });
+    /** Adresse und Schlüssel, die ein bestimmter Passkey öffnet. */
+    const openWith = (id) => page.evaluate(async (cred) => {
+      const { getPrfOutput, unwrapSeed } = await import('/prf.js');
+      const { addressFromSeed } = await import('/iota-sign.js');
+      const { encodePrivateKey } = await import('/wallet-key.js');
+      const { keys } = await (await fetch('/api/wallet/custody')).json();
+      const seed = await unwrapSeed(keys.find((k) => k.credential_id === cred).wrapped, (await getPrfOutput([cred])).prf);
+      return { address: await addressFromSeed(seed), key: encodePrivateKey(seed) };
+    }, id);
+    let ids, own;
+
+    await check('Zweites Gerät: abgelehnte Abfrage lässt sich fortsetzen, danach öffnet es dasselbe Wallet', async () => {
+      await message('cred.enrollMore');
+      assert((await readyIds()).length === 1, 'zu früh freigeschaltet');
+      await page.locator('#cred-list').scrollIntoViewIfNeeded();
+      await shot(page, 'device-locked');
+      await usbTouch(false);
+      await page.click('.cred-enroll');
+      await message('cred.enrolled');
+      ids = await readyIds();
+      assert(ids.length === 2, `freigeschaltet: ${ids.length}`);
+      own = await openWith(ids[0]);
+      await usbTouch(true);
+      const second = await openWith(ids[1]);
+      assert(own.address === await page.textContent('#receive-address') && second.key === own.key, 'anderes Wallet');
+    });
+
+    await check('Älteres zweites Gerät: einziger Wallet-Passkey bleibt, Freischalten mit privatem Schlüssel', async () => {
+      // Zustand vor v1.7.1 nachstellen: Passkey ist da, sein Wallet-Schlüssel fehlt.
+      const { default: Database } = await import('better-sqlite3');
+      const file = new Database(join(dataDir, 'e2e.db'));
+      file.prepare('DELETE FROM self_custody_keys WHERE credential_id = ?').run(ids[1]);
+      file.close();
+      await page.click('.nav-btn[data-goto="settings"]');
+      await page.waitForSelector('.cred-enroll');
+      page.once('dialog', (d) => d.accept());
+      await page.click('#cred-list .cred-item:not(:has(.cred-enroll)) .cred-del');
+      await page.waitForFunction(() => /Nur dieser Passkey/.test(document.querySelector('#cred-msg').textContent));
+      await page.click('#enroll-key summary');
+      await page.fill('#enroll-key-input', new Ed25519Keypair().getSecretKey());
+      await page.click('.cred-enroll');
+      await message('cred.wrongKey');
+      await page.fill('#enroll-key-input', own.key);
+      await page.click('.cred-enroll');
+      await message('cred.enrolled');
+      assert((await openWith(ids[1])).key === own.key, 'anderes Wallet');
+      assert(await page.inputValue('#enroll-key-input') === '', 'Schlüssel steht noch im Feld');
+    });
+  }
 
   await check('Eines von zwei Geräten entfernen → Liste zeigt wieder eines', async () => {
     page.once('dialog', (d) => d.accept()); // confirm()

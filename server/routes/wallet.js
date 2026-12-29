@@ -391,14 +391,14 @@ walletRouter.post('/custody/enable', requireServerKey, (req, res) => {
   res.json({ ok: true });
 });
 
-// Weiteres Gerät hinterlegen (Seed via Backup importiert, mit dessen PRF verschlüsselt).
-walletRouter.post('/custody/enroll', (req, res) => {
-  const { credentialId, wrapped } = req.body || {};
+// Weiteres Gerät hinterlegen (Seed vom Client mit dessen PRF verschlüsselt, mit Besitznachweis).
+walletRouter.post('/custody/enroll', async (req, res) => {
+  const { credentialId, wrapped, proofSignatureB64 } = req.body || {};
   const cred = getCredentialById.get(String(credentialId || ''));
   if (!cred || cred.user_id !== req.user.id) return res.status(403).json({ error: 'Falscher Passkey.' });
   if (!isWrappedSeed(wrapped)) return res.status(400).json({ error: 'Ungültiger Schlüssel.' });
   try {
-    enrollSelfCustodyDevice(req.user.id, cred.id, wrapped);
+    await enrollSelfCustodyDevice(req.user.id, cred.id, wrapped, String(proofSignatureB64 || ''));
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });

@@ -417,6 +417,8 @@ export const upsertSelfCustodyKey = db.prepare(`
   ON CONFLICT(user_id, credential_id) DO UPDATE SET wrapped = excluded.wrapped`);
 export const getSelfCustodyKeys = db.prepare(
   'SELECT credential_id, wrapped FROM self_custody_keys WHERE user_id = ?');
+export const deleteSelfCustodyKey = db.prepare(
+  'DELETE FROM self_custody_keys WHERE user_id = ? AND credential_id = ?');
 export const getSelfCustodyKey = db.prepare(
   'SELECT wrapped FROM self_custody_keys WHERE user_id = ? AND credential_id = ?');
 

@@ -689,3 +689,5 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .iota-wallet-hint { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .iota-wallet-hint p { margin: 6px 0; }
 .iota-wallet-hint a { color: #ff9a3d; }
+.cred-locked { margin-top: 8px; }
+.cred-locked p { color: var(--err); margin: 0 0 6px; }

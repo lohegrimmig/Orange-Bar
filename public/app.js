@@ -9,7 +9,7 @@ import {
 } from '/prf.js';
 import {
   signIotaTransactionBytes, hexToBytes, addressFromSeed, publicKeyFromSeed,
-  signPersonalMessage, walletSetupMessage,
+  signPersonalMessage, walletSetupMessage, walletEnrollMessage,
 } from '/iota-sign.js';
 import { encodePrivateKey, decodePrivateKey } from '/wallet-key.js';
 import { obUrl } from '/ob-path.js';
@@ -1546,18 +1546,23 @@ function hideExportedKey() {
   show($('#btn-export-key'), true);
 }
 
+/** Öffnet das Wallet mit einem freigeschalteten Passkey. Der Aufrufer überschreibt den Seed nach Gebrauch. */
+async function unlockSeed() {
+  const { keys } = await api('/api/wallet/custody');
+  const out = await getPrfOutput(keys.map((k) => k.credential_id));
+  if (!out) throw new Error(t('sc.noprf'));
+  const row = keys.find((k) => k.credential_id === out.credentialId);
+  if (!row) throw new Error(t('sc.nokey'));
+  return unwrapSeed(row.wrapped, out.prf);
+}
+
 /** Zeigt den privaten Schlüssel nach Passkey-Bestätigung, höchstens zwei Minuten. Er bleibt auf dem Gerät. */
 async function exportKey() {
   const msg = $('#export-key-msg');
   setMsg(msg, '');
   if (!confirm(t('key.confirm'))) return;
   try {
-    const { keys } = await api('/api/wallet/custody');
-    const out = await getPrfOutput(keys.map((k) => k.credential_id));
-    if (!out) throw new Error(t('sc.noprf'));
-    const row = keys.find((k) => k.credential_id === out.credentialId);
-    if (!row) throw new Error(t('sc.nokey'));
-    const seed = await unwrapSeed(row.wrapped, out.prf);
+    const seed = await unlockSeed();
     $('#export-key-value').textContent = encodePrivateKey(seed);
     seed.fill(0);
     show($('#export-key-box'), true);
@@ -1695,12 +1700,81 @@ async function loadCredentials() {
         </div>
         <button class="cred-del ghost small" data-i18n-title="cred.remove" title="${t('cred.remove')}">✕</button>`;
       div.querySelector('.cred-label').textContent = label;
+      if (!c.walletReady) {
+        const box2 = document.createElement('div');
+        box2.className = 'cred-locked small';
+        box2.innerHTML = `<p>${t('cred.locked')}</p><button class="secondary cred-enroll">${t('cred.enroll')}</button>`;
+        box2.querySelector('button').addEventListener('click', () => void enrollPasskey(c.id));
+        div.querySelector('.cred-main').appendChild(box2);
+      }
       div.querySelector('.cred-del').addEventListener('click', () => removeCredential({ ...c, label }));
       box.appendChild(div);
     }
+    show($('#enroll-key'), credentials.some((c) => !c.walletReady));
     if (!credentials.length) box.innerHTML = `<p class="muted small">${t('cred.none')}</p>`;
   } catch (err) {
     box.innerHTML = `<p class="muted small">${escHtml(err.message)}</p>`;
+  }
+}
+
+// Zwischenstand beim Freischalten. iOS erlaubt oft nur eine Passkey-Abfrage pro Tipp; der nächste Tipp macht hier weiter.
+let enroll = null;
+
+function clearEnroll() {
+  clearTimeout(enroll?.timer);
+  enroll?.seed?.fill(0);
+  enroll?.prf?.fill(0);
+  enroll = null;
+}
+
+/** Schaltet einen weiteren Passkey für das Wallet frei: Seed öffnen und mit dessen PRF neu verschlüsseln. */
+async function enrollPasskey(credentialId, prf = null) {
+  const msg = $('#cred-msg');
+  if (enroll?.id !== credentialId || prf) {
+    clearEnroll();
+    enroll = { id: credentialId, prf, seed: null, timer: setTimeout(clearEnroll, 120_000) };
+  }
+  const current = enroll;
+  try {
+    if (!current.prf) {
+      setMsg(msg, t('cred.confirmNew'), true);
+      const out = await getPrfOutput([credentialId]);
+      if (!out) throw new Error(t('cred.noPrf'));
+      current.prf = out.prf;
+    }
+    if (!current.seed) {
+      const text = $('#enroll-key-input').value.trim();
+      if (text) {
+        try { current.seed = decodePrivateKey(text); } catch (err) { throw new Error(t(err.key || 'key.badFormat')); }
+      } else {
+        setMsg(msg, t('cred.confirmOld'), true);
+        current.seed = await unlockSeed();
+      }
+    }
+    if (await addressFromSeed(current.seed) !== state.address) throw new Error(t('cred.wrongKey'));
+    const wrapped = await wrapSeed(current.seed, current.prf);
+    // Gegenprobe, bevor sich jemand auf dieses Gerät verlässt.
+    const check = await unwrapSeed(wrapped, current.prf);
+    const same = check.every((b, i) => b === current.seed[i]);
+    check.fill(0);
+    if (!same) throw new Error(t('cred.noPrf'));
+    const rpId = state.rpId || (await api('/api/config')).rpId;
+    const proofSignatureB64 = await signPersonalMessage(
+      walletEnrollMessage({ rpId, userId: state.user.id, credentialId, wrapped }), current.seed);
+    await api('/api/wallet/custody/enroll', { credentialId, wrapped, proofSignatureB64 });
+    clearEnroll();
+    $('#enroll-key-input').value = '';
+    buzz(20);
+    setMsg(msg, t('cred.enrolled'), true);
+    await loadCredentials();
+    return true;
+  } catch (err) {
+    if (err?.name === 'NotAllowedError') setMsg(msg, t('cred.enrollMore'));
+    else {
+      clearEnroll();
+      setMsg(msg, err.message);
+    }
+    return false;
   }
 }
 
@@ -1709,11 +1783,12 @@ async function addPasskey() {
   const label = prompt(t('cred.namePrompt'), '') || undefined;
   try {
     const { challengeId, options } = await api('/api/auth/credentials/add/options', { label });
-    const response = await createPasskey(options);
+    const response = await createPasskey(state.selfCustody ? withPrfEval(options) : options);
     await api('/api/auth/credentials/add/verify', { challengeId, response });
     buzz(20);
+    await loadCredentials();
+    if (state.selfCustody && !await enrollPasskey(response.id, prfOutFromCredResponse(response)?.prf)) return;
     toast(t('cred.added'));
-    loadCredentials();
   } catch (err) {
     if (err.name === 'NotAllowedError') return setMsg($('#cred-msg'), t('pay.reject'));
     setMsg($('#cred-msg'), err.message);
@@ -4501,6 +4576,7 @@ function goto(name) {
   if (name === 'settings') {
     if (state.barkeeperCanCreate || state.barkeeperHasProjects) loadProjects();
     else applyBarkeeperUi();
+    loadCredentials();
     loadIdentity();
     loadAgentTokens();
     loadAgentStations();

@@ -14,6 +14,10 @@ export function addressFromEd25519PublicKey(publicKey) {
 }
 
 /** Zu signierende Nachricht beim Wallet-Setup – an Instanz, Nutzer und Adresse gebunden. */
+export function walletEnrollMessage({ rpId, userId, credentialId, wrapped }) {
+  return `Orange-Bar wallet device\nrp:${rpId}\nuser:${userId}\npasskey:${credentialId}\nkey:${wrapped}`;
+}
+
 export function walletSetupMessage({ rpId, userId, address }) {
   return `Orange-Bar wallet setup\nrp:${rpId}\nuser:${userId}\naddress:${String(address).toLowerCase()}`;
 }

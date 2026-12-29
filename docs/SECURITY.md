@@ -1,6 +1,6 @@
 # Orange-Bar – Sicherheit
 
-Stand: **v1.7.0 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
+Stand: **v1.7.1 (Dezember 2026)**. Dieses Dokument fasst das Sicherheitsmodell, die in v1.2.4
 und v1.2.5 behobenen Lücken, die **noch offenen** Punkte mit Anleitungen, Schritt-für-Schritt-
 Hilfen für Betreiber und eine Checkliste zusammen.
 
@@ -26,6 +26,9 @@ Gesicht, Fingerabdruck oder PIN — der Server speichert im Standard-Modus **kei
   (seit v1.2.4).
 - **Privater Schlüssel (seit v1.7.0):** Du kannst ihn nach einer Passkey-Bestätigung anzeigen und in der IOTA Wallet
   nutzen. Wer ihn kennt, kommt auch ohne Passkey an dein Guthaben. Er verlässt dein Gerät nur, wenn du ihn selbst kopierst.
+- **Mehrere Geräte (seit v1.7.1):** Ein weiterer Passkey zählt erst als Ersatz, wenn er für das Wallet freigeschaltet ist.
+  Der letzte Passkey, der das Wallet öffnen kann, lässt sich nicht entfernen. Freischalten verlangt eine Signatur mit dem
+  Wallet-Schlüssel; vorhandene Schlüssel werden nie überschrieben.
 - **Optional 2FA:** TOTP-Codes gelten pro Zeitfenster nur einmal (Replay-Schutz, v1.2.5).
 
 Die **Versionsnummer** siehst du in der App unter **Mehr** (Fußzeile) und unter
