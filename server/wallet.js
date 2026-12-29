@@ -297,7 +297,12 @@ export async function initSelfCustodyWallet(userId, { address, publicKey, creden
   }
   // Erneut prüfen: zwischen den awaits könnte ein paralleler Request angelegt haben.
   if (getWalletByUser.get(userId)) throw new Error('Wallet existiert bereits.');
-  insertWallet.run(userId, derived, Buffer.alloc(0), 'ed25519', now());
+  try {
+    insertWallet.run(userId, derived, Buffer.alloc(0), 'ed25519', now());
+  } catch (err) {
+    if (err.code !== 'SQLITE_CONSTRAINT_UNIQUE') throw err;
+    throw new Error('Für dieses Wallet gibt es hier schon ein Konto. Bitte melde dich mit dessen Passkey an.');
+  }
   setWalletPublicKey.run(Buffer.from(publicKey), userId);
   upsertSelfCustodyKey.run(userId, credentialId, wrapped, now());
   setWalletSelfCustody.run(1, Buffer.alloc(0), userId);

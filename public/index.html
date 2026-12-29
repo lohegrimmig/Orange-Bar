@@ -55,6 +55,12 @@
             </div>
           </div>
         </div>
+        <details id="import-key" class="import-key hidden">
+          <summary data-i18n="key.import">Vorhandenes IOTA-Wallet verwenden (optional)</summary>
+          <p class="muted small" data-i18n="key.importSub">Nur für ein neues Konto.</p>
+          <textarea id="import-key-input" class="key-input" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="iotaprivkey1…" aria-label="iotaprivkey1"></textarea>
+          <p id="import-key-msg" class="msg wrap" role="status"></p>
+        </details>
         <button id="btn-register" class="primary big" data-i18n="auth.create">Konto mit Passkey erstellen</button>
         <button id="btn-login" class="secondary" data-i18n="auth.have">Ich habe schon einen Passkey</button>
         <div id="wallet-setup-step" class="wallet-setup-step hidden">
@@ -72,6 +78,12 @@
           <p class="prf-fail-phone small" id="prf-fail-phone"></p>
           <div id="prf-fail-qr" class="prf-fail-qr" aria-hidden="true"></div>
           <p class="prf-fail-qr-caption muted small" data-i18n="sc.noprfQrCaption">QR: gleiche Seite auf dem Handy öffnen</p>
+        </div>
+        <div id="iota-wallet-hint" class="iota-wallet-hint small hidden">
+          <strong data-i18n="desk.title">Am PC: IOTA Wallet verwenden</strong>
+          <p data-i18n="desk.text"></p>
+          <p data-i18n="desk.same"></p>
+          <a href="https://chromewebstore.google.com/detail/iota-wallet/iidjkmdceolghepehaaddojmnjnkkija" target="_blank" rel="noopener" data-i18n="desk.link">IOTA Wallet installieren</a>
         </div>
         <p class="muted small center-text" data-i18n="auth.unlock">Bestätige mit Gesicht, Fingerabdruck oder Geräte-Code. Auf dem iPhone kann das beim ersten Mal zweimal nötig sein — das ist normal.</p>
         <p id="auth-msg" class="msg" role="status"></p>
@@ -330,6 +342,18 @@
             </div>
           </div>
           <p id="sc-msg" class="msg" role="status"></p>
+          <div id="export-key" class="totp-setup hidden">
+            <strong data-i18n="key.export">Wallet auch am PC nutzen</strong>
+            <p class="muted small" data-i18n="key.exportSub"></p>
+            <p class="warn small" data-i18n="key.warn"></p>
+            <button id="btn-export-key" class="secondary" data-i18n="key.show">Privaten Schlüssel anzeigen</button>
+            <div id="export-key-box" class="hidden">
+              <code id="export-key-value" class="wrap small"></code>
+              <button id="btn-export-key-copy" class="secondary" data-i18n="key.copy">Kopieren</button>
+              <button id="btn-export-key-hide" class="secondary" data-i18n="key.hide">Ausblenden</button>
+            </div>
+            <p id="export-key-msg" class="msg" role="status"></p>
+          </div>
         </div>
 
         <!-- Identity: Credential Vault (Phase 1–2, siehe docs/IDENTITY_ARCHITECTURE.md) -->

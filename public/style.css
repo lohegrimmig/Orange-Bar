@@ -679,3 +679,13 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .conn-list { padding-left: 18px; line-height: 1.7; overflow-wrap: anywhere; }
 .conn-strong { font-weight: 700; }
 .conn-message { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Vorhandenes Wallet übernehmen / Schlüssel anzeigen / Hinweis auf die IOTA Wallet */
+.import-key { margin: 4px 0 12px; }
+.import-key summary { cursor: pointer; padding: 10px 0; }
+.key-input { width: 100%; font-family: monospace; font-size: 16px; -webkit-text-security: disc; }
+#export-key-box { margin: 10px 0; }
+#export-key-value { display: block; margin-bottom: 10px; user-select: all; }
+.iota-wallet-hint { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.iota-wallet-hint p { margin: 6px 0; }
+.iota-wallet-hint a { color: #ff9a3d; }
