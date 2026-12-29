@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
-import { verifyPersonalMessageSignature } from '@iota/iota-sdk/verify';
+import { Transaction } from '@iota/iota-sdk/transactions';
+import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@iota/iota-sdk/verify';
 import { totpCode } from '../../server/totp.js';
 // Dieselben Übersetzungen wie die App verwenden statt harter Teiltexte –
 // robust gegen Sprachwechsel (App startet standardmäßig auf Englisch).
@@ -638,6 +639,99 @@ console.log('\n— Fremdes Spiel —');
 // Konto für „Andere Apps“ – hier angelegt, weil später das Rate-Limit greift.
 const appUser = E2E_CUSTODIAL ? null : await newDevice(DEVICES.iphone);
 if (appUser) await registerUser(appUser.page, 'appnutzer');
+
+// ---------- App-Zugang im Popup (?connect_app=1) ----------
+if (!E2E_CUSTODIAL) {
+  const { context, page } = await newDevice(DEVICES.iphone);
+  // Fenster offen lassen: Der virtuelle Passkey hängt am Fenster, die nächste Anfrage nutzt es wieder.
+  await context.addInitScript(() => { window.close = () => {}; });
+  let popup;
+  /** Stellt eine Anfrage wie die App; das Ergebnis liegt danach in window.answer. */
+  const ask = async (method, params = {}) => {
+    const opened = popup ? null : context.waitForEvent('page');
+    await page.evaluate(([base, m, p]) => {
+      window.answer = null;
+      window.onmessage = (ev) => {
+        if (ev.origin !== base) return;
+        if (ev.data.type === 'orange-bar:ready') ev.source.postMessage({ type: 'orange-bar:request', id: 'r1', method: m, params: p }, base);
+        if (ev.data.type === 'orange-bar:response') window.answer = ev.data;
+      };
+      window.open(`${base}/?connect_app=1&t=${Math.random()}`, 'orange-bar');
+    }, [BASE, method, params]);
+    if (opened) popup = await opened;
+  };
+  const answer = async () => (await page.waitForFunction(() => window.answer, null, { timeout: 10000 })).jsonValue();
+  const confirm = async () => {
+    await popup.waitForSelector('#app-request-ok:not([disabled])', { timeout: 10000 });
+    await popup.click('#app-request-ok');
+  };
+  let address;
+
+  await check('App-Zugang: neues Konto im Popup anlegen, dann Adresse freigeben', async () => {
+    await page.goto(friendApp.origin);
+    await ask('connect');
+    const cdp = await context.newCDPSession(popup);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+      protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
+    } });
+    const host = new URL(friendApp.origin).host;
+    await popup.waitForFunction((h) => document.querySelector('#auth-msg')?.textContent.includes(h), host);
+    await popup.fill('#username', 'popup-nutzer');
+    await popup.click('#btn-register');
+    await popup.waitForSelector('#sheet-app:not(.hidden)', { timeout: 15000 });
+    assert((await popup.textContent('#app-request-title')).includes(host), 'App wird nicht genannt');
+    await shot(popup, 'app-connect');
+    await confirm();
+    address = (await answer()).result.address;
+    assert(address === await popup.textContent('#receive-address'), 'falsche Adresse');
+  });
+
+  await check('App-Zugang: Transaktion wird gezeigt und gültig unterschrieben', async () => {
+    const tx = new Transaction();
+    tx.moveCall({ target: `0x${'1'.repeat(64)}::pool::place_bet` });
+    tx.setSender(address);
+    tx.setGasPrice(1000);
+    tx.setGasBudget(5_000_000);
+    tx.setGasPayment([{ objectId: `0x${'c'.repeat(64)}`, version: '3', digest: '1'.repeat(32) }]);
+    const bytes = await tx.build();
+    // Kein Netz im Test; die echte Prüfung steht in tests/tx-inspect.test.js.
+    await popup.route('**/api/wallet/tx/inspect', (r) => r.fulfill({ json: {
+      calls: ['0x1::pool::place_bet'], transfers: false, sponsored: false, gasNanos: '1500000',
+      changes: [{ coinType: '0x2::iota::IOTA', amount: '-1500000' }], objectsLost: [],
+    } }));
+    await ask('signTransaction', { address, network: 'testnet', txBytesB64: Buffer.from(bytes).toString('base64') });
+    await popup.waitForSelector('#app-request-ok:not([disabled])');
+    const shown = await popup.textContent('#app-request-body');
+    assert(shown.includes('pool::place_bet') && shown.includes('-0,0015 IOTA'), `Vorschau: ${shown}`);
+    assert(await popup.locator('#app-request-body ul').count() === 1, 'Vorschau erscheint mehrfach');
+    await shot(popup, 'app-sign');
+    await confirm();
+    const key = await verifyTransactionSignature(bytes, (await answer()).result.signatureB64);
+    assert(key.toIotaAddress() === address, 'Unterschrift gehört nicht zur Wallet');
+  });
+
+  await check('App-Zugang: Text unterschreiben; Nachrichten der Wallet selbst sind gesperrt', async () => {
+    const b64 = (s) => Buffer.from(s).toString('base64');
+    await ask('signMessage', { address, messageB64: b64('Hallo Runde') });
+    await confirm();
+    const key = await verifyPersonalMessageSignature(new TextEncoder().encode('Hallo Runde'), (await answer()).result.signatureB64);
+    assert(key.toIotaAddress() === address, 'Unterschrift gehört nicht zur Wallet');
+    await ask('signMessage', { address, messageB64: b64('Orange-Bar x402 payment\nnonce:1') });
+    await popup.waitForFunction((m) => document.querySelector('#app-request-msg')?.textContent === m, t('conn.badMessage'));
+    assert(await popup.isDisabled('#app-request-ok'), 'Bestätigen ist möglich');
+    await popup.click('#app-request-cancel');
+    assert((await answer()).error.code === 'rejected', 'Ablehnen kommt nicht an');
+  });
+
+  await check('Sicherheit: App-Zugang für nicht freigegebene App wird abgelehnt', async () => {
+    await page.goto(evilApp.origin);
+    await ask('connect');
+    assert((await answer()).error.code === 'untrusted', 'fremde App wurde bedient');
+  });
+  await context.close();
+}
 
 // =========================================================================
 console.log(`\n— ${DEVICES.android.name} —`);

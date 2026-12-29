@@ -22,7 +22,9 @@ import {
   isSelfCustody, exportSeedHex, enableSelfCustody, enrollSelfCustodyDevice,
   buildTransferBytes, buildObjectTransferBytes, submitSignedTransaction,
   initSelfCustodyWallet, payRequestStatusFromChain, isInsufficientFundsError,
+  getClient,
 } from '../wallet.js';
+import { inspectAppTx } from '../tx-inspect.js';
 import { requireAuth } from '../session.js';
 import { policyCheck } from '../identity/policy.js';
 import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
@@ -486,6 +488,19 @@ walletRouter.post('/tx/build', async (req, res) => {
   } catch (err) {
     if (isInsufficientFundsError(err)) return insufficientFunds(res);
     res.status(502).json({ error: `Transaktion konnte nicht gebaut werden: ${err.message}` });
+  }
+});
+
+// Vorschau einer Transaktion, die eine App zur Unterschrift vorlegt (public/app-connect.js).
+walletRouter.post('/tx/inspect', async (req, res) => {
+  const { txBytesB64, network } = req.body || {};
+  if (!config.iotaNetworks.includes(network)) return res.status(400).json({ error: 'Unbekanntes Netzwerk.' });
+  try {
+    res.json(await inspectAppTx(getClient(network), txBytesB64, getAddress(req.user.id)));
+  } catch (err) {
+    res.status(err.status || 502).json({
+      error: err.status ? err.message : `IOTA-Netzwerk nicht erreichbar: ${err.message}`, code: err.code,
+    });
   }
 });
 
