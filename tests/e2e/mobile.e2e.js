@@ -18,6 +18,8 @@ import { createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
 import { Transaction } from '@iota/iota-sdk/transactions';
 import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@iota/iota-sdk/verify';
+import { Ed25519Keypair } from '@iota/iota-sdk/keypairs/ed25519';
+import { decodeIotaPrivateKey } from '@iota/iota-sdk/cryptography';
 import { totpCode } from '../../server/totp.js';
 // Dieselben Übersetzungen wie die App verwenden statt harter Teiltexte –
 // robust gegen Sprachwechsel (App startet standardmäßig auf Englisch).
@@ -637,6 +639,78 @@ console.log('\n— Fremdes Spiel —');
 }
 
 // Konto für „Andere Apps“ – hier angelegt, weil später das Rate-Limit greift.
+// ---------- Schlüssel mit der IOTA Wallet teilen ----------
+if (!E2E_CUSTODIAL) {
+  const { context, page } = await newDevice(DEVICES.android);
+  const pair = new Ed25519Keypair();
+  const sent = [];
+  page.on('request', (r) => sent.push(r.url() + (r.postData() || '')));
+  page.on('dialog', (d) => d.accept());
+
+  await check('Import: falscher Schlüssel legt kein Konto an, richtiger ergibt dieselbe Adresse', async () => {
+    await page.goto('/');
+    await page.fill('#username', 'importiert');
+    await page.click('#import-key summary');
+    await page.fill('#import-key-input', pair.toIotaAddress());
+    await page.click('#btn-register');
+    await page.waitForFunction((m) => document.querySelector('#auth-msg').textContent === m, t('key.badFormat'));
+    assert(!sent.some((r) => r.includes('/register/options')), 'Konto trotz falschem Schlüssel begonnen');
+    await page.fill('#import-key-input', pair.getSecretKey());
+    await page.waitForFunction((a) => document.querySelector('#import-key-msg').textContent.includes(a), pair.toIotaAddress());
+    await shot(page, 'key-import');
+    await page.click('#btn-register');
+    await page.waitForSelector('#view-wallet:not(.hidden)', { timeout: 15000 });
+    assert(await page.textContent('#receive-address') === pair.toIotaAddress(), 'andere Adresse');
+    assert(await page.inputValue('#import-key-input') === '', 'Schlüssel steht noch im Feld');
+  });
+
+  await check('Export: Schlüssel erscheint nach Passkey, passt zum SDK und ging nie an den Server', async () => {
+    await page.click('.tab[data-goto="settings"], [data-goto="settings"]');
+    await page.waitForSelector('#btn-export-key');
+    await page.click('#btn-export-key');
+    await page.waitForSelector('#export-key-box:not(.hidden)');
+    assert(await page.textContent('#export-key-value') === pair.getSecretKey(), 'falscher Schlüssel');
+    await page.locator('#export-key').scrollIntoViewIfNeeded();
+    await shot(page, 'key-export');
+    await page.click('#btn-export-key-hide');
+    assert(await page.textContent('#export-key-value') === '', 'Schlüssel bleibt stehen');
+    const seed = decodeIotaPrivateKey(pair.getSecretKey()).secretKey;
+    const forms = [pair.getSecretKey(), Buffer.from(seed).toString('hex'), Buffer.from(seed).toString('base64')];
+    assert(!sent.some((r) => forms.some((f) => r.includes(f) || r.includes(encodeURIComponent(f)))), 'Schlüssel an den Server geschickt');
+  });
+  await context.close();
+
+  await check('Import: schon vergebenes Wallet wird verständlich abgelehnt', async () => {
+    const second = await newDevice(DEVICES.android);
+    await second.page.goto('/');
+    await second.page.fill('#username', 'importiert2');
+    await second.page.click('#import-key summary');
+    await second.page.fill('#import-key-input', pair.getSecretKey());
+    await second.page.click('#btn-register');
+    await second.page.waitForFunction(() => /schon ein Konto/.test(document.querySelector('#auth-msg').textContent));
+    // Feld leeren und noch einmal bestätigen: Das Konto bekommt ein eigenes Wallet.
+    await second.page.fill('#import-key-input', '');
+    await second.page.click('#btn-wallet-setup');
+    await second.page.waitForSelector('#view-wallet:not(.hidden)', { timeout: 15000 });
+    assert(await second.page.textContent('#receive-address') !== pair.toIotaAddress(), 'fremde Adresse');
+    await second.context.close();
+  });
+
+  await check('PC ohne PRF: Hinweis auf die IOTA Wallet, kein Import; am Handy kein Hinweis', async () => {
+    for (const [device, hint] of [[{ viewport: { width: 1200, height: 900 } }, true], [DEVICES.android, false]]) {
+      const pc = await browser.newContext({ ...device, baseURL: BASE });
+      await pc.addInitScript(() => { PublicKeyCredential.getClientCapabilities = async () => ({ 'extension:prf': false }); });
+      const p = await pc.newPage();
+      await p.goto('/');
+      await p.waitForSelector('.prf-status--no');
+      assert(await p.isVisible('#iota-wallet-hint a') === hint, `Hinweis falsch (PC: ${hint})`);
+      assert(!await p.isVisible('#import-key'), 'Import trotz fehlendem PRF');
+      if (hint) { await p.locator('#iota-wallet-hint').scrollIntoViewIfNeeded(); await shot(p, 'pc-hint'); }
+      await pc.close();
+    }
+  });
+}
+
 const appUser = E2E_CUSTODIAL ? null : await newDevice(DEVICES.iphone);
 if (appUser) await registerUser(appUser.page, 'appnutzer');
 

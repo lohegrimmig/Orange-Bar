@@ -11,6 +11,7 @@ import {
   signIotaTransactionBytes, hexToBytes, addressFromSeed, publicKeyFromSeed,
   signPersonalMessage, walletSetupMessage,
 } from '/iota-sign.js';
+import { encodePrivateKey, decodePrivateKey } from '/wallet-key.js';
 import { obUrl } from '/ob-path.js';
 import { createAppConnect } from '/app-connect.js';
 
@@ -126,7 +127,16 @@ function updateRegisterForPrf() {
   btn.setAttribute('aria-disabled', block ? 'true' : 'false');
 }
 
+/** Fehlt PRF am PC, geht dasselbe Wallet mit der Browser-Erweiterung. Auf dem Handy gibt es sie nicht. */
+function renderIotaWalletHint(failed = false) {
+  const mobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  show($('#iota-wallet-hint'), !mobile && !state.custodialMode && (failed || state.prfSupported === false));
+}
+
 function renderPrfStatus() {
+  // Ohne PRF ließe sich ein importierter Schlüssel hier nicht schützen.
+  show($('#import-key'), !state.custodialMode && passkeySupported() && state.prfSupported !== false);
+  renderIotaWalletHint();
   const box = $('#prf-status');
   if (!box) return;
   if (state.custodialMode || !passkeySupported()) {
@@ -302,7 +312,7 @@ async function setupNonCustodialWallet(credentialIds = [], existingPrf = null) {
     : await getPrfOutput(credentialIds);
   // Assertion ok, aber keine PRF-Bytes → dieser Passkey hat kein hmac-secret.
   if (!out?.prf) throw new Error(t('sc.noprfPasskey'));
-  const seed = await deriveSeedFromPrf(out.prf);
+  const seed = importedSeed() || await deriveSeedFromPrf(out.prf);
   const address = await addressFromSeed(seed);
   const pub = await publicKeyFromSeed(seed);
   const wrapped = await wrapSeed(seed, out.prf);
@@ -315,8 +325,36 @@ async function setupNonCustodialWallet(credentialIds = [], existingPrf = null) {
     credentialId: out.credentialId, address, wrapped, publicKeyB64: pubB64, proofSignatureB64,
   });
   seed.fill(0);
+  $('#import-key-input').value = '';
   state.selfCustody = true;
   return setup;
+}
+
+/** Seed aus dem Import-Feld; null, wenn es leer ist. Wirft bei ungültiger Eingabe. */
+function importedSeed() {
+  const text = $('#import-key-input').value.trim();
+  if (!text || state.custodialMode) return null;
+  try {
+    return decodePrivateKey(text);
+  } catch (err) {
+    throw new Error(t(err.key || 'key.badFormat'));
+  }
+}
+
+/** Zeigt zur Kontrolle die Adresse, die zum eingegebenen Schlüssel gehört. */
+async function previewImportKey() {
+  const input = $('#import-key-input');
+  const text = input.value;
+  const msg = $('#import-key-msg');
+  try {
+    const seed = importedSeed();
+    if (!seed) return setMsg(msg, '');
+    const address = await addressFromSeed(seed);
+    seed.fill(0);
+    if (input.value === text) setMsg(msg, `${t('key.address')} ${address}`, true);
+  } catch (err) {
+    setMsg(msg, err.message);
+  }
 }
 
 function hidePrfFailPanel() {
@@ -349,6 +387,7 @@ function showPrfFailPanel(messageKey) {
     }
   }
   show(panel, true);
+  renderIotaWalletHint(true);
 }
 
 function abortWalletSetupForPrf(messageKey) {
@@ -377,7 +416,12 @@ async function finishAuth(result, existingPrf = null) {
       return;
     }
     setMsg($('#auth-msg'), t('wallet.settingUp'), true);
-    const setup = await setupNonCustodialWallet(ids, existingPrf);
+    // Scheitert es (z. B. Schlüssel schon vergeben), kann der Nutzer korrigieren und noch einmal bestätigen.
+    pendingWalletSetup = { result };
+    const setup = await setupNonCustodialWallet(ids, existingPrf).catch((err) => {
+      show($('#wallet-setup-step'), true);
+      throw err;
+    });
     result.address = setup.address;
     pendingWalletSetup = null;
     show($('#wallet-setup-step'), false);
@@ -390,6 +434,10 @@ async function finishAuth(result, existingPrf = null) {
   if (!result.address) {
     setMsg($('#auth-msg'), t('wallet.missing'));
     return;
+  }
+  if ($('#import-key-input').value.trim()) {
+    $('#import-key-input').value = '';
+    toast(t('key.onlyNew'));
   }
   if (!state.custodialMode) state.selfCustody = true;
   enterWallet(result);
@@ -505,6 +553,7 @@ async function register() {
     return;
   }
   try {
+    importedSeed()?.fill(0); // Tippfehler melden, bevor ein Konto entsteht
     const { challengeId, options } = await api('/api/auth/register/options', { username });
     const pkOptions = state.custodialMode ? options : withPrfEval(options);
     const response = await createPasskey(pkOptions);
@@ -1482,7 +1531,42 @@ async function refreshSelfCustody() {
   }
   show($('#sc-info'), state.selfCustody);
   show($('#sc-seed-box'), false);
+  hideExportedKey();
+  // Nie in einer fremden Seite: Dort ließe sich der Klick unterschieben.
+  show($('#export-key'), state.selfCustody && window.self === window.top);
   if (needsCustodyMigration()) setMsg($('#sc-msg'), t('sc.legacyNote'));
+}
+
+let exportKeyTimer = null;
+
+function hideExportedKey() {
+  clearTimeout(exportKeyTimer);
+  $('#export-key-value').textContent = '';
+  show($('#export-key-box'), false);
+  show($('#btn-export-key'), true);
+}
+
+/** Zeigt den privaten Schlüssel nach Passkey-Bestätigung, höchstens zwei Minuten. Er bleibt auf dem Gerät. */
+async function exportKey() {
+  const msg = $('#export-key-msg');
+  setMsg(msg, '');
+  if (!confirm(t('key.confirm'))) return;
+  try {
+    const { keys } = await api('/api/wallet/custody');
+    const out = await getPrfOutput(keys.map((k) => k.credential_id));
+    if (!out) throw new Error(t('sc.noprf'));
+    const row = keys.find((k) => k.credential_id === out.credentialId);
+    if (!row) throw new Error(t('sc.nokey'));
+    const seed = await unwrapSeed(row.wrapped, out.prf);
+    $('#export-key-value').textContent = encodePrivateKey(seed);
+    seed.fill(0);
+    show($('#export-key-box'), true);
+    show($('#btn-export-key'), false);
+    clearTimeout(exportKeyTimer);
+    exportKeyTimer = setTimeout(hideExportedKey, 120_000);
+  } catch (err) {
+    setMsg(msg, authErrorMessage(err));
+  }
 }
 
 async function onSelfCustodyToggle() {
@@ -4464,6 +4548,17 @@ async function init() {
   $('#btn-register').addEventListener('click', register);
   $('#btn-login').addEventListener('click', login);
   $('#btn-wallet-setup')?.addEventListener('click', confirmWalletSetup);
+  $('#import-key-input').addEventListener('input', () => void previewImportKey());
+  $('#btn-export-key').addEventListener('click', () => void exportKey());
+  $('#btn-export-key-hide').addEventListener('click', hideExportedKey);
+  $('#btn-export-key-copy').addEventListener('click', async () => {
+    try {
+      await copyText($('#export-key-value').textContent);
+      setMsg($('#export-key-msg'), t('key.copied'), true);
+    } catch {
+      setMsg($('#export-key-msg'), t('key.copyFailed'));
+    }
+  });
   $('#btn-totp-login').addEventListener('click', submitLoginTotp);
   $('#btn-logout').addEventListener('click', logout);
   $('#btn-send').addEventListener('click', sendIota);
