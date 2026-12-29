@@ -24,6 +24,24 @@ export const LANGS = [
 // Schlüssel → Übersetzungen. Englisch ist die Referenz/der Fallback.
 export const STR = {
   en: {
+    'app.title': 'Orange-Bar – your passkey wallet',
+    'totp.loginTitle': "Two-factor code",
+    'totp.loginText': "Enter the 6-digit code from your authenticator app.",
+    'totp.loginBtn': "Confirm",
+    'totp.scan': "1. Scan the QR code with your authenticator app (Google Authenticator, Aegis, 1Password …):",
+    'totp.manual': "Or enter it by hand:",
+    'totp.first': "2. Enter the first code:",
+    'totp.enable': "Turn on 2FA",
+    'totp.disableText': "Enter a current code to turn it off:",
+    'totp.disable': "Turn off 2FA",
+    'totp.nowInactive': "2FA has been turned off.",
+    'auth.usernamePh': "e.g. lohe",
+    'bk.namePh': "My game",
+    'home.copyAddress': "Copy address",
+    'legal.nav': "Legal",
+    'nav.main': "Main navigation",
+    'app.noRedirect': "Could not return to the app.",
+    'common.error': "Error",
     'key.import': "Use an existing IOTA wallet (optional)",
     'key.importSub': "For new accounts only: paste the private key from your IOTA Wallet, then create the account. You will have the same address here. The key is encrypted on this device and never sent to the server in readable form.",
     'key.address': "Address:",
@@ -296,6 +314,24 @@ export const STR = {
     'prf.blockRegister': 'Registration isn’t possible on this device (no Passkey-PRF). See the notice above — try your phone.',
   },
   de: {
+    'app.title': 'Orange-Bar – deine Passkey-Wallet',
+    'totp.loginTitle': "Zwei-Faktor-Code",
+    'totp.loginText': "Gib den 6-stelligen Code aus deiner Authenticator-App ein.",
+    'totp.loginBtn': "Bestätigen",
+    'totp.scan': "1. Scanne den QR-Code mit deiner Authenticator-App (Google Authenticator, Aegis, 1Password …):",
+    'totp.manual': "Oder manuell:",
+    'totp.first': "2. Gib den ersten Code ein:",
+    'totp.enable': "2FA aktivieren",
+    'totp.disableText': "Zum Deaktivieren aktuellen Code eingeben:",
+    'totp.disable': "2FA deaktivieren",
+    'totp.nowInactive': "2FA wurde deaktiviert.",
+    'auth.usernamePh': "z. B. lohe",
+    'bk.namePh': "Mein Spiel",
+    'home.copyAddress': "Adresse kopieren",
+    'legal.nav': "Rechtliches",
+    'nav.main': "Hauptnavigation",
+    'app.noRedirect': "Keine Rückleitung möglich.",
+    'common.error': "Fehler",
     'key.import': "Vorhandenes IOTA-Wallet verwenden (optional)",
     'key.importSub': "Nur für neue Konten: Füge den privaten Schlüssel aus deiner IOTA Wallet ein und erstelle dann das Konto. Du hast hier dann dieselbe Adresse. Der Schlüssel wird auf diesem Gerät verschlüsselt und nie lesbar an den Server geschickt.",
     'key.address': "Adresse:",
@@ -568,6 +604,24 @@ export const STR = {
     'prf.blockRegister': 'Registrierung auf diesem Gerät nicht möglich (kein Passkey-PRF). Siehe Hinweis oben — bitte Handy versuchen.',
   },
   es: {
+    'app.title': 'Orange-Bar: tu cartera con passkey',
+    'totp.loginTitle': "Código de dos factores",
+    'totp.loginText': "Introduce el código de 6 dígitos de tu app de autenticación.",
+    'totp.loginBtn': "Confirmar",
+    'totp.scan': "1. Escanea el código QR con tu app de autenticación (Google Authenticator, Aegis, 1Password …):",
+    'totp.manual': "O introdúcelo a mano:",
+    'totp.first': "2. Introduce el primer código:",
+    'totp.enable': "Activar 2FA",
+    'totp.disableText': "Para desactivarla, introduce un código actual:",
+    'totp.disable': "Desactivar 2FA",
+    'totp.nowInactive': "La 2FA se ha desactivado.",
+    'auth.usernamePh': "p. ej., lohe",
+    'bk.namePh': "Mi juego",
+    'home.copyAddress': "Copiar dirección",
+    'legal.nav': "Información legal",
+    'nav.main': "Navegación principal",
+    'app.noRedirect': "No se puede volver a la app.",
+    'common.error': "Error",
     'pc.title': 'Este PC no puede abrir tu cartera',
     'pc.why': 'A este navegador o PC le falta una función de passkey (PRF). Puedes seguir así:',
     'pc.phone': 'Ábrela en el móvil',
@@ -1398,7 +1452,7 @@ export function t(key) {
   return (STR[current] && STR[current][key]) || STR.en[key] || key;
 }
 
-/** Ersetzt alle data-i18n / data-i18n-ph (Platzhalter) unter root. */
+/** Ersetzt alle data-i18n / data-i18n-ph (Platzhalter) / -title / -aria-label unter root. */
 export function applyI18n(root = document) {
   root.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.getAttribute('data-i18n'));
@@ -1406,4 +1460,9 @@ export function applyI18n(root = document) {
   root.querySelectorAll('[data-i18n-ph]').forEach((el) => {
     el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
   });
+  for (const attr of ['title', 'aria-label']) {
+    root.querySelectorAll(`[data-i18n-${attr}]`).forEach((el) => {
+      el.setAttribute(attr, t(el.getAttribute(`data-i18n-${attr}`)));
+    });
+  }
 }

@@ -41,9 +41,10 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 
 ---
 
-## v1.7.3 (December 2026) — App fully in Spanish
+## v1.7.3 (December 2026) — Spanish interface completed
 
-- All app texts are now available in Spanish; about 300 were still shown in English.
+- All texts of the general interface are now available in Spanish; about 300 were still shown in English.
+- Two-factor setup and a few labels were always German. They now follow the chosen language.
 
 ## v1.7.2 (December 2026) — Clear notice on PCs without PRF
 

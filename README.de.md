@@ -42,9 +42,10 @@ In der **installierten Wallet** steht die Version in der Fußzeile unter **Mehr*
 
 ---
 
-## v1.7.3 (Dezember 2026) — App vollständig auf Spanisch
+## v1.7.3 (Dezember 2026) — Oberfläche vollständig auf Spanisch
 
-- Alle App-Texte gibt es jetzt auf Spanisch. Rund 300 erschienen dort noch auf Englisch.
+- Alle Texte der allgemeinen Oberfläche gibt es jetzt auf Spanisch. Rund 300 erschienen dort noch auf Englisch.
+- Die Zwei-Faktor-Einrichtung und einige Beschriftungen waren immer Deutsch. Sie folgen jetzt der gewählten Sprache.
 
 ## v1.7.2 (Dezember 2026) — Deutlicher Hinweis am PC ohne PRF
 
