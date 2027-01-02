@@ -105,6 +105,10 @@ export const config = {
   barkeeperAllowlist: (process.env.ORANGE_BARKEEPER_ALLOWLIST || '')
     .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 
+  // Altersprüfung mit Ausweis über Didit (server/identity/didit.js) – beides nötig, sonst aus.
+  diditApiKey: (process.env.ORANGE_DIDIT_API_KEY || '').trim(),
+  diditWorkflowId: (process.env.ORANGE_DIDIT_WORKFLOW_ID || '').trim(),
+
   // IOTA Identity (did:iota) — standardmäßig aktiv; Mainnet-DID-Schreiboperationen extra absichern.
   identityIotaEnabled: process.env.ORANGE_IDENTITY_IOTA !== '0',
   identityAllowMainnetWrite: process.env.ORANGE_IDENTITY_ALLOW_MAINNET === '1',

@@ -204,6 +204,9 @@ app.listen(...listenArgs, () => {
   }
   logAdminStatus();
   logWaltidIntegrationHints();
+  if (!config.diditApiKey !== !config.diditWorkflowId) {
+    console.warn('[orange-bar] ⚠️  Altersprüfung aus: ORANGE_DIDIT_API_KEY und ORANGE_DIDIT_WORKFLOW_ID müssen beide gesetzt sein.');
+  }
   if (keyCheck.status === 'recorded-existing') console.log('[orange-bar] Master-Key-Fingerabdruck gespeichert (Bestandsdaten) – ab jetzt wird ein falscher Key beim Start erkannt.');
   console.log(`[orange-bar] Trust proxy: ${describeTrustProxy(trustProxy)}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);

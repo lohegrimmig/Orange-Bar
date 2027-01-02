@@ -654,7 +654,7 @@ function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMod
   maybeHandleVoidSignRequest();
   maybeHandleBurnBatchRequest();
   maybeShowAppLoginBanner();
-  maybeHandleVerifyRequest();
+  void maybeHandleVerifyRequest().then(finishAgeCheckReturn);
   maybeHandleIlfMint();
   maybeHandleIlfOwnerSign();
   maybeHandleIlfShopLink();
@@ -4261,6 +4261,7 @@ async function loadIdentity() {
       api('/api/identity/iota/me').catch(() => null),
     ]);
     renderIotaIdentityPanel(me, iotaMe);
+    show($('#id-agecheck'), !!me.ageCheck);
     void refreshOid4vciUi();
     void refreshOid4vpUi(me.credentials);
     box.innerHTML = '';
@@ -4545,6 +4546,59 @@ function credentialTypeForVerifyPolicy(policyId) {
   return null;
 }
 
+/** Passender gültiger Nachweis – geprüfte vor Demo-Nachweisen, sonst der neueste. */
+function bestCredential(credentials, type) {
+  const valid = credentials.filter((c) => c.type === type && (!c.expiresAt || c.expiresAt > Date.now() / 1000));
+  return valid.find((c) => !c.demo) || valid[0] || null;
+}
+
+// ---------- Altersprüfung mit Ausweis (Prüfdienst, gleiche Registerkarte) ----------
+const AGE_CHECK_KEY = 'ob_agecheck_return';
+let ageCheckReturned = false;
+
+async function startAgeCheck(msgEl) {
+  setMsg(msgEl, t('id.checking'), true);
+  try {
+    const { url } = await api('/api/identity/age-check/start', { basePath: obUrl('/').replace(/\/$/, '') });
+    if (!url) { ageCheckReturned = true; return void finishAgeCheckReturn(); } // schon fertig oder in Prüfung
+    // Laufende Verifizierungsanfrage (?verify=…&return=…) nach der Rückkehr fortsetzen.
+    sessionStorage.setItem(AGE_CHECK_KEY, location.search);
+    location.href = url;
+  } catch (err) { setMsg(msgEl, err.message); }
+}
+
+/** Ganz am Anfang: ?agecheck=1 durch die ursprüngliche Adresse ersetzen. Ergebnis-Parameter zählen nicht. */
+function takeAgeCheckReturn() {
+  if (new URLSearchParams(location.search).get('agecheck') !== '1') return;
+  ageCheckReturned = true;
+  const search = sessionStorage.getItem(AGE_CHECK_KEY) || '';
+  sessionStorage.removeItem(AGE_CHECK_KEY);
+  history.replaceState(null, '', location.pathname + search);
+}
+
+/** Ergebnis beim eigenen Server abholen (der fragt den Prüfdienst). */
+async function finishAgeCheckReturn() {
+  if (!ageCheckReturned) return;
+  ageCheckReturned = false;
+  const verifying = !!verifyRequestId;
+  const msgEl = verifying ? $('#verify-msg') : $('#id-msg');
+  if (!verifying) goto('settings');
+  setMsg(msgEl, t('id.ageCheckWait'), true);
+  try {
+    let status = 'pending';
+    for (let i = 0; i < 15 && status === 'pending'; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 3000));
+      ({ status } = await api('/api/identity/age-check/refresh', {}));
+    }
+    const ok = status === 'issued';
+    if (verifying) await refreshVerifyPane(); else await loadIdentity();
+    setMsg(msgEl, (ok ? '✅ ' : '') + t({
+      issued: 'id.ageCheckDone', declined: 'id.ageCheckDeclined', underage: 'id.ageCheckUnderage',
+      review: 'id.ageCheckReview', pending: 'id.ageCheckOpen',
+    }[status] || 'id.ageCheckExpired'), ok);
+  } catch (err) { setMsg(msgEl, err.message); }
+}
+
 function isAgeVerifyPolicy(policyId) {
   return policyId === 'age16' || policyId === 'age18';
 }
@@ -4614,7 +4668,7 @@ async function refreshVerifyPane() {
   const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}?policy=${encodeURIComponent(verifyPolicyId)}`);
   const me = await api('/api/identity/me');
   const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
-  const match = credType ? me.credentials.find((c) => c.type === credType) : null;
+  const match = bestCredential(me.credentials, credType);
   const isAge = isAgeVerifyPolicy(verifyPolicyId);
   const isCredPolicy = typeof verifyPolicyId === 'string' && verifyPolicyId.startsWith('cred:');
 
@@ -4623,7 +4677,8 @@ async function refreshVerifyPane() {
     await shareVerification();
     return;
   }
-  show($('#verify-need'), isAge && !match);
+  show($('#verify-agecheck'), isAge && !!me.ageCheck && (!match || match.demo));
+  show($('#verify-need'), isAge && !match && !me.ageCheck); // Demo nur ohne echte Prüfung anbieten
   show($('#verify-need-cred'), !isAge && !match);
   show($('#verify-have'), !!match);
   const needCredText = $('#verify-need-cred-text');
@@ -4651,7 +4706,7 @@ async function presentVerification() {
   try {
     const me = await api('/api/identity/me');
     const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
-    const cred = credType ? me.credentials.find((c) => c.type === credType) : null;
+    const cred = bestCredential(me.credentials, credType);
     if (!cred) {
       const miss = isAgeVerifyPolicy(verifyPolicyId)
         ? t('id.needCredAge')
@@ -4956,6 +5011,7 @@ function initLanguage() {
 }
 
 async function init() {
+  takeAgeCheckReturn();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register(obUrl('/sw.js')).catch(() => {});
   markEmbeddedSessionIfNeeded();
   initLanguage();
@@ -5041,6 +5097,8 @@ async function init() {
   $('#btn-create-station')?.addEventListener('click', createAgentStationUi);
   $('#btn-verify-issue').addEventListener('click', () =>
     issueDemoCredential('#verify-birthdate', $('#verify-msg'), refreshVerifyPane));
+  $('#btn-id-agecheck').addEventListener('click', () => startAgeCheck($('#id-msg')));
+  $('#btn-verify-agecheck').addEventListener('click', () => startAgeCheck($('#verify-msg')));
   $('#btn-verify-present').addEventListener('click', presentVerification);
   $('#btn-verify-goto-identity')?.addEventListener('click', () => { buzz(); openIdentityInSettings(); });
   $('#btn-verify-reject').addEventListener('click', rejectVerifyRequest);

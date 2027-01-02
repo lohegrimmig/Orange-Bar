@@ -60,7 +60,7 @@ describe('Master-Key-Rotation', () => {
       const { encrypt } = await import('@ROOT@server/crypto.js');
       const { createWalletForUser, ensureStation } = await import('@ROOT@server/wallet.js');
       const { createProject } = await import('@ROOT@server/projects.js');
-      const { ensureInstanceIssuer } = await import('@ROOT@server/identity/issuer.js');
+      const { ensureInstanceIssuer, issueCheckedAgeCredential } = await import('@ROOT@server/identity/issuer.js');
       const { createAgentStation } = await import('@ROOT@server/agent-station.js');
       const { checkMasterKey } = await import('@ROOT@server/key-check.js');
       checkMasterKey();
@@ -70,6 +70,7 @@ describe('Master-Key-Rotation', () => {
       ensureStation();
       createProject('u1', { name: 'P', network: 'testnet', allowedOrigins: [] });
       ensureInstanceIssuer();
+      await issueCheckedAgeCredential('u1', { ageOver16: true, ageOver18: true }, { sandbox: false });
       db.db.prepare("INSERT INTO credentials_vault (id, user_id, type, issuer_did, format, ciphertext, demo, expires_at, created_at) VALUES ('vc1','u1','AgeCredential','did:x','jwt-vc',?,1,9999999999,1)").run(encrypt(Buffer.from('jwt')));
       createAgentStation('u1', { label: 'S' });
       ${DUMP}

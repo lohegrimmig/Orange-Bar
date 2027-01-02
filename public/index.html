@@ -264,6 +264,10 @@
         <div class="card glass">
           <h2 data-i18n="id.verifyTitle">Verifizierung</h2>
           <div id="verify-banner" class="pay-banner hidden"></div>
+          <div id="verify-agecheck" class="hidden">
+            <p class="small" data-i18n="id.ageCheckIntro">Weise dein Alter einmal mit deinem Ausweis nach. Der Scan läuft beim Prüfdienst Didit. Orange-Bar speichert nur „über 16/18: ja/nein“.</p>
+            <button type="button" id="btn-verify-agecheck" class="primary big" data-i18n="id.ageCheckStart">Alter mit Ausweis nachweisen</button>
+          </div>
           <div id="verify-need" class="hidden">
             <p class="small" data-i18n="id.needCredAge">Du brauchst einen Altersnachweis für dieses Spiel — den kannst du hier als Demo anlegen.</p>
             <p class="warn small" data-i18n="id.demoWarn">⚠️ (Demo – in Entwicklung) Echte Alters-/eID-Aussteller sind noch nicht verfügbar. Dieser Nachweis basiert auf deiner eigenen Angabe und gilt nicht auf Mainnet-Projekten.</p>
@@ -390,6 +394,10 @@
             <p class="muted small" data-i18n="id.gamesIntro">Wenn ein Spiel eine Verifizierung anfordert, legst du den passenden Nachweis vor — mit Passkey-Bestätigung.</p>
             <h4 class="small strong" data-i18n="id.credsHeading">Meine Nachweise</h4>
             <div id="id-list" class="cred-list"></div>
+            <div id="id-agecheck" class="hidden">
+              <p class="small" data-i18n="id.ageCheckIntro">Weise dein Alter einmal mit deinem Ausweis nach. Der Scan läuft beim Prüfdienst Didit. Orange-Bar speichert nur „über 16/18: ja/nein“.</p>
+              <button type="button" id="btn-id-agecheck" class="primary" data-i18n="id.ageCheckStart">Alter mit Ausweis nachweisen</button>
+            </div>
             <p class="warn small" data-i18n="id.demoWarnGames">Demo-Altersnachweis: nur Selbstauskunft, nicht für Mainnet-Projekte. Echte eID-Aussteller kommen später.</p>
             <div class="field">
               <label for="id-birthdate" data-i18n="id.birthdate">Geburtsdatum</label>

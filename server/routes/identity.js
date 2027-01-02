@@ -26,6 +26,7 @@ import {
 } from '../db.js';
 import { decrypt } from '../crypto.js';
 import { getUserDid, issueDemoAgeCredential, ensureInstanceIssuer } from '../identity/issuer.js';
+import { isAgeCheckConfigured, startAgeCheck, refreshAgeCheck } from '../identity/didit.js';
 import { resolveIotaDid, assertNetworkMatch } from '../identity/iota-did.js';
 import { prepareCreateIdentityTx, resolveControlledDidForUser } from '../identity/iota-create.js';
 import { submitSignedTransaction, getAddress, isSelfCustody } from '../wallet.js';
@@ -109,6 +110,7 @@ identityRouter.get('/me', (req, res) => {
       demo: !!c.demo, expiresAt: c.expires_at, createdAt: c.created_at,
     })),
     entitlements: listEntitlements.all(req.user.id),
+    ageCheck: isAgeCheckConfigured(),
   });
 });
 
@@ -123,6 +125,28 @@ identityRouter.post('/demo-issue',
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
+  });
+
+// ---------- Altersprüfung mit Ausweis (Didit) ----------
+const ageCheckError = (res, err) => res.status(err.status || 500).json({ error: err.message, code: err.code });
+
+identityRouter.post('/age-check/start',
+  rateLimit({ windowMs: 60_000, max: 5, key: (req) => `age-start:${req.user.id}` }),
+  async (req, res) => {
+    try {
+      // Rückkehr nur auf die eigene Origin; basePath = Unterverzeichnis hinter einem Proxy.
+      const origin = config.origins.includes(req.get('origin')) ? req.get('origin') : config.origins[0];
+      const basePath = /^(\/[\w-]+)*$/.test(req.body?.basePath || '') ? (req.body?.basePath || '') : '';
+      res.json(await startAgeCheck(req.user.id, `${origin}${basePath}/?agecheck=1`));
+    } catch (err) { ageCheckError(res, err); }
+  });
+
+identityRouter.post('/age-check/refresh',
+  rateLimit({ windowMs: 60_000, max: 30, key: (req) => `age-refresh:${req.user.id}` }),
+  async (req, res) => {
+    try {
+      res.json(await refreshAgeCheck(req.user.id));
+    } catch (err) { ageCheckError(res, err); }
   });
 
 identityRouter.delete('/credentials/:id', (req, res) => {
