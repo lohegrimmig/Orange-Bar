@@ -26,7 +26,7 @@ import {
 } from '../wallet.js';
 import { inspectAppTx } from '../tx-inspect.js';
 import { requireAuth } from '../session.js';
-import { policyCheck } from '../identity/policy.js';
+import { policyCheckLive } from '../identity/policy.js';
 import { bindPayRequestTx, checkPayRequestTx, consumePayRequestTx } from '../pay-binding.js';
 import { marketPayload } from '../ilf-marketplace.js';
 
@@ -184,7 +184,7 @@ walletRouter.post('/tx/prepare', custodialOnly, async (req, res) => {
     // eine Passkey-Challenge erzeugt wird – siehe docs/IDENTITY_ARCHITECTURE.md.
     if (pr.project_id) {
       const project = getProject.get(pr.project_id);
-      const check = policyCheck(project, req.user.id);
+      const check = await policyCheckLive(project, req.user.id);
       if (!check.ok) {
         return res.status(403).json({
           error: 'Für dieses Projekt ist eine Altersverifizierung erforderlich.',
@@ -468,7 +468,7 @@ walletRouter.post('/tx/build', async (req, res) => {
       }
       if (pr.project_id) {
         const project = getProject.get(pr.project_id);
-        const check = policyCheck(project, req.user.id);
+        const check = await policyCheckLive(project, req.user.id);
         if (!check.ok) {
           return res.status(403).json({
             error: 'Für dieses Projekt ist eine Altersverifizierung erforderlich.',

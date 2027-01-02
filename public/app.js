@@ -660,6 +660,14 @@ function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMod
   maybeHandleIlfShopLink();
   maybeHandleIlfMarket();
   appConnect?.show();
+  returnToClubPage();
+}
+
+/** Wer sich von der Vereinsseite aus anmeldet, kehrt dorthin zurück (nur diese eine eigene Seite). */
+function returnToClubPage() {
+  const next = sessionStorage.getItem('ob_club_return');
+  sessionStorage.removeItem('ob_club_return');
+  if (/^(\?join=[\w-]{22})?$/.test(next ?? '-')) location.href = obUrl(`/verein.html${next}`);
 }
 
 function applyNetworkUi() {
@@ -4548,17 +4556,31 @@ function credentialTypeForVerifyPolicy(policyId) {
 
 /** Passender gültiger Nachweis – geprüfte vor Demo-Nachweisen, sonst der neueste. */
 function bestCredential(credentials, type) {
-  const valid = credentials.filter((c) => c.type === type && (!c.expiresAt || c.expiresAt > Date.now() / 1000));
+  let valid = credentials.filter((c) => c.type === type && (!c.expiresAt || c.expiresAt > Date.now() / 1000));
+  // Bei mehreren Ausstellern (z. B. zwei Vereinen) den nehmen, den das Projekt akzeptiert.
+  if (valid.some((c) => c.accepted)) valid = valid.filter((c) => c.accepted);
   return valid.find((c) => !c.demo) || valid[0] || null;
 }
 
 // ---------- Altersprüfung mit Ausweis (Prüfdienst, gleiche Registerkarte) ----------
 const AGE_CHECK_KEY = 'ob_agecheck_return';
+const AGE_CHECK_TOKEN = 'ob_agecheck_token';
+const AGE_CHECK_OVER = /^agecheck-(foreign|unknown|closed)$/; // Einmal-Code ist wertlos
 let ageCheckReturned = false;
 
 async function startAgeCheck(msgEl) {
   setMsg(msgEl, t('id.checking'), true);
   try {
+    // Gescannt, aber noch nicht bestätigt (Passkey abgebrochen): weitermachen statt neu bezahlen.
+    const token = sessionStorage.getItem(AGE_CHECK_TOKEN);
+    if (token) {
+      const { status } = await api('/api/identity/age-check/refresh', { token }).catch((err) => {
+        if (!AGE_CHECK_OVER.test(err.code)) throw err;
+        return { status: 'pending' };
+      });
+      if (status !== 'pending') { ageCheckReturned = true; return void finishAgeCheckReturn(); }
+      sessionStorage.removeItem(AGE_CHECK_TOKEN);
+    }
     const { url } = await api('/api/identity/age-check/start', { basePath: obUrl('/').replace(/\/$/, '') });
     if (!url) { ageCheckReturned = true; return void finishAgeCheckReturn(); } // schon fertig oder in Prüfung
     // Laufende Verifizierungsanfrage (?verify=…&return=…) nach der Rückkehr fortsetzen.
@@ -4567,19 +4589,40 @@ async function startAgeCheck(msgEl) {
   } catch (err) { setMsg(msgEl, err.message); }
 }
 
-/** Ganz am Anfang: ?agecheck=1 durch die ursprüngliche Adresse ersetzen. Ergebnis-Parameter zählen nicht. */
+/** Ganz am Anfang: Einmal-Code übernehmen und ?agecheck=… durch die ursprüngliche Adresse ersetzen. */
 function takeAgeCheckReturn() {
-  if (new URLSearchParams(location.search).get('agecheck') !== '1') return;
-  ageCheckReturned = true;
-  const search = sessionStorage.getItem(AGE_CHECK_KEY) || '';
-  sessionStorage.removeItem(AGE_CHECK_KEY);
-  history.replaceState(null, '', location.pathname + search);
+  const token = new URLSearchParams(location.search).get('agecheck');
+  if (token) {
+    // Übersteht auch eine Anmeldung: Wer am PC beginnt und am Handy scannt, ist dort evtl. abgemeldet.
+    sessionStorage.setItem(AGE_CHECK_TOKEN, token);
+    const search = sessionStorage.getItem(AGE_CHECK_KEY) || '';
+    sessionStorage.removeItem(AGE_CHECK_KEY);
+    history.replaceState(null, '', location.pathname + search);
+  }
+  if (sessionStorage.getItem(AGE_CHECK_TOKEN)) ageCheckReturned = true;
+}
+
+/** Nachfragen und per Passkey bestätigen, dass die Prüfung zu diesem Konto gehört. */
+async function confirmAgeCheck(token) {
+  const sheet = $('#sheet-agecheck');
+  $('#agecheck-confirm-text').textContent = t('id.ageCheckConfirm').replace('{name}', state.user?.username || '');
+  show(sheet, true);
+  const yes = await new Promise((resolve) => {
+    $('#btn-agecheck-yes').onclick = () => resolve(true);
+    $('#btn-agecheck-no').onclick = () => resolve(false);
+  });
+  show(sheet, false);
+  if (!yes) return 'unconfirmed';
+  const { challengeId, options } = await api('/api/identity/age-check/confirm/options', { token });
+  const response = await getPasskeyAssertion(options);
+  return (await api('/api/identity/age-check/confirm', { challengeId, response })).status;
 }
 
 /** Ergebnis beim eigenen Server abholen (der fragt den Prüfdienst). */
 async function finishAgeCheckReturn() {
   if (!ageCheckReturned) return;
   ageCheckReturned = false;
+  const token = sessionStorage.getItem(AGE_CHECK_TOKEN) || undefined;
   const verifying = !!verifyRequestId;
   const msgEl = verifying ? $('#verify-msg') : $('#id-msg');
   if (!verifying) goto('settings');
@@ -4588,15 +4631,24 @@ async function finishAgeCheckReturn() {
     let status = 'pending';
     for (let i = 0; i < 15 && status === 'pending'; i++) {
       if (i) await new Promise((r) => setTimeout(r, 3000));
-      ({ status } = await api('/api/identity/age-check/refresh', {}));
+      ({ status } = await api('/api/identity/age-check/refresh', { token }));
     }
+    if (status === 'confirm') status = await confirmAgeCheck(token);
+    if (status !== 'pending') sessionStorage.removeItem(AGE_CHECK_TOKEN);
     const ok = status === 'issued';
     if (verifying) await refreshVerifyPane(); else await loadIdentity();
     setMsg(msgEl, (ok ? '✅ ' : '') + t({
       issued: 'id.ageCheckDone', declined: 'id.ageCheckDeclined', underage: 'id.ageCheckUnderage',
       review: 'id.ageCheckReview', pending: 'id.ageCheckOpen',
+      unconfirmed: 'id.ageCheckUnconfirmed', foreign: 'id.ageCheckForeign',
     }[status] || 'id.ageCheckExpired'), ok);
-  } catch (err) { setMsg(msgEl, err.message); }
+  } catch (err) {
+    // Passkey abgebrochen: Code behalten, der nächste Versuch fragt erneut.
+    const cancelled = err.name === 'NotAllowedError';
+    if (AGE_CHECK_OVER.test(err.code)) sessionStorage.removeItem(AGE_CHECK_TOKEN);
+    setMsg(msgEl, cancelled ? t('id.ageCheckRetry')
+      : err.code === 'agecheck-foreign' ? t('id.ageCheckForeign') : err.message);
+  }
 }
 
 function isAgeVerifyPolicy(policyId) {
@@ -4666,7 +4718,7 @@ async function maybeHandleVerifyRequest() {
 
 async function refreshVerifyPane() {
   const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}?policy=${encodeURIComponent(verifyPolicyId)}`);
-  const me = await api('/api/identity/me');
+  const me = await api(`/api/identity/me?project=${encodeURIComponent(verifyProjectId)}`);
   const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
   const match = bestCredential(me.credentials, credType);
   const isAge = isAgeVerifyPolicy(verifyPolicyId);
@@ -4704,7 +4756,7 @@ async function presentVerification() {
   const msgEl = $('#verify-msg');
   setMsg(msgEl, '');
   try {
-    const me = await api('/api/identity/me');
+    const me = await api(`/api/identity/me?project=${encodeURIComponent(verifyProjectId)}`);
     const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
     const cred = bestCredential(me.credentials, credType);
     if (!cred) {

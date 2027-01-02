@@ -106,8 +106,12 @@ test('Migration v18 entfernt automatisch eingetragene Aussteller und deren Entit
   insertTrustedIssuer.run('instance', 'AgeCredential', 'did:rogue', 0, 'walt.id OID4VCI (http://x)');
   insertTrustedIssuer.run('instance', 'AgeCredential', 'did:rogue2', 0, 'OID4VCI external issuer');
   insertTrustedIssuer.run('instance', 'AgeCredential', 'did:manuell', 0, 'vom Betreiber');
-  upsertEntitlement.run('spieler', projectId, 'age18', 'did:rogue', 'h', now(), now() + 999);
-  upsertEntitlement.run('spieler', projectId, 'age16', 'did:manuell', 'h', now(), now() + 999);
+  const ent = { userId: 'spieler', projectId, proofHash: 'h', verifiedAt: now(), expiresAt: now() + 999, statusRef: null };
+  upsertEntitlement.run({ ...ent, policyId: 'age18', issuerDid: 'did:rogue' });
+  upsertEntitlement.run({ ...ent, policyId: 'age16', issuerDid: 'did:manuell' });
+  // Spalten aus v20/v21 zurücknehmen, sonst scheitert das erneute Anlegen.
+  db.exec('DROP INDEX idx_age_checks_return; ALTER TABLE age_checks DROP COLUMN return_hash; ALTER TABLE age_checks DROP COLUMN confirmed_at;'
+    + 'ALTER TABLE entitlements DROP COLUMN status_ref; ALTER TABLE entitlements DROP COLUMN status_checked_at');
   db.pragma('user_version = 17');
   const r = spawnSync(process.execPath, ['-e', "import('./server/db.js').then(() => process.exit(0))"], { env: process.env });
   assert.equal(r.status, 0, String(r.stderr));

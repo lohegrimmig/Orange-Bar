@@ -1,10 +1,16 @@
 // Altersprüfung mit Ausweis über Didit (https://docs.didit.me). Der Nutzer scannt den Ausweis
 // direkt beim Prüfdienst; Orange-Bar holt das Ergebnis serverseitig ab und stellt daraus einen
 // Nachweis "über 16/18" aus. Name, Geburtsdatum und Bilder werden nicht gespeichert.
-import { randomUUID } from 'node:crypto';
+//
+// Schutz vor weitergeleiteten Links: Sonst könnte jemand eine Prüfung starten, den Link einer
+// anderen Person schicken und deren Alter als eigenen Nachweis erhalten. Die Rückkehr-Adresse
+// trägt deshalb einen Einmal-Code, der nur auf dem Gerät ankommt, auf dem gescannt wurde. Ohne
+// Code, passendes Konto und Passkey-Bestätigung wird nichts ausgestellt.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { config } from '../config.js';
 import {
-  insertAgeCheck, latestAgeCheck, countAgeChecksSince, finishAgeCheck, reopenAgeCheck, now,
+  insertAgeCheck, latestAgeCheck, countAgeChecksSince, finishAgeCheck, reopenAgeCheck,
+  ageCheckByReturnHash, confirmAgeCheck, now,
 } from '../db.js';
 import { ageFlags, getUserDid, issueCheckedAgeCredential } from './issuer.js';
 
@@ -14,6 +20,8 @@ const CHECK_TTL = 24 * 3600;
 const MAX_CHECKS_PER_DAY = 5; // jede abgeschlossene Prüfung kostet den Betreiber Geld
 
 const fail = (message, code, status = 400) => Object.assign(new Error(message), { code, status });
+
+const hashToken = (token) => createHash('sha256').update(String(token)).digest('hex');
 
 export const isAgeCheckConfigured = () => !!(config.diditApiKey && config.diditWorkflowId);
 
@@ -48,20 +56,29 @@ export async function startAgeCheck(userId, returnUrl) {
   if (open?.status === 'pending' && open.expires_at > now()) {
     // Vielleicht ist sie inzwischen fertig (Tab geschlossen, manuelle Prüfung).
     const { status } = await refreshAgeCheck(userId);
-    if (status === 'pending') return { url: open.url };
+    if (status === 'pending' && open.return_hash) return { url: open.url };
     if (status === 'issued' || status === 'review') return { status };
+    // Bestanden, aber nie bestätigt (oder aus einer Version ohne Einmal-Code): verwerfen, neu beginnen.
+    finishAgeCheck.run('unconfirmed', open.id);
   }
   if (countAgeChecksSince.get(userId, now() - 24 * 3600).n >= MAX_CHECKS_PER_DAY) {
     throw fail('Zu viele Altersprüfungen – bitte morgen erneut versuchen.', 'agecheck-limit', 429);
   }
   const id = randomUUID(); // Der Prüfdienst erfährt weder Nutzername noch Wallet.
   const workflowId = config.diditWorkflowId;
-  const s = await didit('/session/', { workflow_id: workflowId, vendor_data: id, callback: returnUrl });
+  const token = randomBytes(32).toString('base64url');
+  const callback = new URL(returnUrl);
+  callback.searchParams.set('agecheck', token);
+  // 'completer': zurück kehrt das Gerät, auf dem gescannt wurde. Der Standard 'initiator' leitet das
+  // Gerät weiter, das den QR-Code anzeigt – bei einem weitergeschickten Code also das des Angreifers.
+  const s = await didit('/session/', {
+    workflow_id: workflowId, vendor_data: id, callback: callback.href, callback_method: 'completer',
+  });
   const url = URL.canParse(s?.url) ? new URL(s.url) : null;
   if (!s?.session_id || url?.protocol !== 'https:' || url.hostname !== VERIFY_HOST) {
     throw fail('Unerwartete Antwort des Prüfdienstes.', 'agecheck-unavailable', 502);
   }
-  insertAgeCheck.run(id, userId, s.session_id, workflowId, url.href, now(), now() + CHECK_TTL);
+  insertAgeCheck.run(id, userId, s.session_id, workflowId, url.href, hashToken(token), now(), now() + CHECK_TTL);
   return { url: url.href };
 }
 
@@ -94,21 +111,54 @@ export function evaluateDecision(d, check) {
   return { status: 'passed', claims, sandbox: d.environment === 'sandbox' };
 }
 
-/** Stand der letzten Prüfung; bei Erfolg wird der Nachweis genau einmal ausgestellt. */
-export async function refreshAgeCheck(userId) {
-  const check = latestAgeCheck.get(userId);
+/** Prüfung zum Einmal-Code der Rückkehr-Adresse. Gehört sie einem anderen Konto, wird sie ungültig. */
+function checkForReturn(userId, token) {
+  const check = ageCheckByReturnHash.get(hashToken(token));
+  if (!check) throw fail('Diese Altersprüfung ist unbekannt oder abgelaufen.', 'agecheck-unknown', 404);
+  if (check.user_id !== userId) {
+    finishAgeCheck.run('foreign', check.id);
+    throw fail('Diese Altersprüfung wurde von einem anderen Konto gestartet. Es wurde kein Nachweis ausgestellt.', 'agecheck-foreign', 403);
+  }
+  return check;
+}
+
+/** Offene Prüfung, die der Nutzer mit diesem Code bestätigen darf (vor der Passkey-Abfrage). */
+export function confirmableAgeCheck(userId, token) {
+  const check = checkForReturn(userId, token);
+  if (check.status !== 'pending') throw fail('Diese Altersprüfung ist bereits abgeschlossen.', 'agecheck-closed', 409);
+  return check.id;
+}
+
+/** Nur nach erfolgreicher Passkey-Bestätigung aufrufen. */
+export async function confirmAndIssueAgeCheck(userId, checkId) {
+  if (!confirmAgeCheck.run(now(), checkId, userId).changes) {
+    throw fail('Diese Altersprüfung ist bereits abgeschlossen.', 'agecheck-closed', 409);
+  }
+  return refreshAgeCheck(userId);
+}
+
+/**
+ * Stand der Prüfung. Ausgestellt wird genau einmal und nur nach Bestätigung auf dem Scan-Gerät.
+ * Unbestätigt: mit Einmal-Code 'confirm' (jetzt bestätigen), ohne 'unconfirmed'.
+ */
+export async function refreshAgeCheck(userId, token) {
+  const check = token ? checkForReturn(userId, token) : latestAgeCheck.get(userId);
   if (!check) return { status: 'none' };
   if (check.status !== 'pending') return { status: check.status };
   const decision = await didit(`/session/${encodeURIComponent(check.session_id)}/decision/`);
   const result = decision ? evaluateDecision(decision, check) : { status: 'expired' };
-  if (['pending', 'review'].includes(result.status)) return result;
+  if (!check.confirmed_at && token && ['passed', 'review'].includes(result.status)) return { status: 'confirm' };
+  if (['pending', 'review'].includes(result.status)) return { status: result.status };
+  if (result.status === 'passed' && !check.confirmed_at) return { status: 'unconfirmed' };
 
   if (result.status !== 'passed') {
     finishAgeCheck.run(result.status, check.id);
     return { status: result.status };
   }
   // Erst beanspruchen, dann ausstellen: parallele Abfragen stellen nicht doppelt aus.
-  if (!finishAgeCheck.run('issued', check.id).changes) return { status: latestAgeCheck.get(userId).status };
+  if (!finishAgeCheck.run('issued', check.id).changes) {
+    return { status: latestAgeCheck.get(userId).status };
+  }
   try {
     const credential = await issueCheckedAgeCredential(userId, result.claims, { sandbox: result.sandbox });
     return { status: 'issued', credential };

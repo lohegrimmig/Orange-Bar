@@ -26,7 +26,9 @@ import {
 } from '../db.js';
 import { decrypt } from '../crypto.js';
 import { getUserDid, issueDemoAgeCredential, ensureInstanceIssuer } from '../identity/issuer.js';
-import { isAgeCheckConfigured, startAgeCheck, refreshAgeCheck } from '../identity/didit.js';
+import {
+  isAgeCheckConfigured, startAgeCheck, refreshAgeCheck, confirmableAgeCheck, confirmAndIssueAgeCheck,
+} from '../identity/didit.js';
 import { resolveIotaDid, assertNetworkMatch } from '../identity/iota-did.js';
 import { prepareCreateIdentityTx, resolveControlledDidForUser } from '../identity/iota-create.js';
 import { submitSignedTransaction, getAddress, isSelfCustody } from '../wallet.js';
@@ -45,7 +47,7 @@ import {
   presentationSubmissionTarget, submitDirectPost, getVerificationSessionInfo,
 } from '../identity/oid4vp.js';
 import { verifyCredentialJwt } from '../identity/vc.js';
-import { evaluateAndGrant, policyCheck, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
+import { evaluateAndGrant, policyCheckLive, requiredPolicyIds, policyRequirement, trustedIssuer } from '../identity/policy.js';
 import { originAllowed } from '../projects.js';
 import { returnUrlFields } from '../return-url.js';
 
@@ -99,6 +101,8 @@ identityRouter.use(requireAuth);
 // Überblick: eigene DID, Vault-Inhalt, Entitlements, Demo-Status-Infos.
 identityRouter.get('/me', (req, res) => {
   ensureInstanceIssuer();
+  // ?project=…: markiert Nachweise, deren Aussteller dieses Projekt akzeptiert (Auswahl beim Vorlegen).
+  const project = req.query.project ? getProject.get(String(req.query.project)) : null;
   const iotaRow = getUserIotaDid.get(req.user.id, req.user.network || config.iotaNetwork);
   res.json({
     did: getUserDid(req.user.id),
@@ -108,6 +112,7 @@ identityRouter.get('/me', (req, res) => {
     credentials: listVaultCredentials.all(req.user.id).map((c) => ({
       id: c.id, type: c.type, issuerDid: c.issuer_did, format: c.format,
       demo: !!c.demo, expiresAt: c.expires_at, createdAt: c.created_at,
+      ...(project ? { accepted: !!trustedIssuer(project, c.type, c.issuer_did) } : {}),
     })),
     entitlements: listEntitlements.all(req.user.id),
     ageCheck: isAgeCheckConfigured(),
@@ -137,7 +142,7 @@ identityRouter.post('/age-check/start',
       // Rückkehr nur auf die eigene Origin; basePath = Unterverzeichnis hinter einem Proxy.
       const origin = config.origins.includes(req.get('origin')) ? req.get('origin') : config.origins[0];
       const basePath = /^(\/[\w-]+)*$/.test(req.body?.basePath || '') ? (req.body?.basePath || '') : '';
-      res.json(await startAgeCheck(req.user.id, `${origin}${basePath}/?agecheck=1`));
+      res.json(await startAgeCheck(req.user.id, `${origin}${basePath}/`));
     } catch (err) { ageCheckError(res, err); }
   });
 
@@ -145,9 +150,61 @@ identityRouter.post('/age-check/refresh',
   rateLimit({ windowMs: 60_000, max: 30, key: (req) => `age-refresh:${req.user.id}` }),
   async (req, res) => {
     try {
-      res.json(await refreshAgeCheck(req.user.id));
+      // token = Einmal-Code aus der Rückkehr-Adresse (nur auf dem Scan-Gerät vorhanden).
+      res.json(await refreshAgeCheck(req.user.id, req.body?.token));
     } catch (err) { ageCheckError(res, err); }
   });
+
+// Bestätigung auf dem Scan-Gerät: Einmal-Code + Konto + Passkey, erst dann wird ausgestellt.
+identityRouter.post('/age-check/confirm/options',
+  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `age-confirm:${req.user.id}` }),
+  async (req, res) => {
+    try {
+      const checkId = confirmableAgeCheck(req.user.id, req.body?.token);
+      const options = await generateAuthenticationOptions({
+        rpID: config.rpId, userVerification: 'required',
+        allowCredentials: getCredentialsByUser.all(req.user.id).map((c) => ({
+          id: c.id, transports: JSON.parse(c.transports || '[]'),
+        })),
+      });
+      const challengeId = randomUUID();
+      insertChallenge.run(challengeId, 'age-check', req.user.id, options.challenge,
+        JSON.stringify({ checkId }), now() + 120);
+      res.json({ challengeId, options });
+    } catch (err) { ageCheckError(res, err); }
+  });
+
+identityRouter.post('/age-check/confirm', async (req, res) => {
+  const { challengeId, response } = req.body || {};
+  const row = getChallenge.get(String(challengeId || ''));
+  if (!row || row.kind !== 'age-check' || row.user_id !== req.user.id) {
+    return res.status(400).json({ error: 'Unbekannte Challenge.' });
+  }
+  deleteChallenge.run(row.id); // Einmal-Verwendung
+  if (row.expires_at < now()) return res.status(400).json({ error: 'Challenge abgelaufen.' });
+  const passkey = getCredentialById.get(String(response?.id || ''));
+  if (!passkey || passkey.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'Passkey gehört nicht zu diesem Konto.' });
+  }
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response, expectedChallenge: row.challenge, expectedOrigin: config.origins,
+      expectedRPID: config.rpId, requireUserVerification: true,
+      credential: {
+        id: passkey.id, publicKey: passkey.public_key, counter: passkey.counter,
+        transports: JSON.parse(passkey.transports || '[]'),
+      },
+    });
+  } catch (err) {
+    return res.status(400).json({ error: `Passkey-Prüfung fehlgeschlagen: ${err.message}` });
+  }
+  if (!verification.verified) return res.status(401).json({ error: 'Bestätigung fehlgeschlagen.' });
+  updateCredentialCounter.run(verification.authenticationInfo.newCounter, passkey.id);
+  try {
+    res.json(await confirmAndIssueAgeCheck(req.user.id, JSON.parse(row.payload).checkId));
+  } catch (err) { ageCheckError(res, err); }
+});
 
 identityRouter.delete('/credentials/:id', (req, res) => {
   const changed = deleteVaultCredential.run(req.params.id, req.user.id).changes;
@@ -157,7 +214,7 @@ identityRouter.delete('/credentials/:id', (req, res) => {
 
 // Entitlement-Status für ein Projekt (Wallet-UI entscheidet, ob verifiziert werden muss).
 // Mit ?policy=… zählt die angefragte Policy statt der des Projekts.
-identityRouter.get('/status/:projectId', (req, res) => {
+identityRouter.get('/status/:projectId', async (req, res) => {
   const project = getProject.get(req.params.projectId);
   if (!project) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
   let required = requiredPolicyIds(project);
@@ -166,7 +223,7 @@ identityRouter.get('/status/:projectId', (req, res) => {
     if (!policyRequirement(policyId)) return res.status(400).json({ error: 'Unbekannte Policy.' });
     required = [policyId];
   }
-  res.json({ required, ...policyCheck(project, req.user.id, required) });
+  res.json({ required, ...await policyCheckLive(project, req.user.id, required) });
 });
 
 // ---------- Nachweis vorlegen: Schritt 1 (Passkey-Challenge) ----------
@@ -265,13 +322,13 @@ identityRouter.post('/present/confirm', async (req, res) => {
 
 // Bereits verifiziert? Dann genügt fürs Teilen mit dem Spiel eine bewusste
 // Bestätigung ohne erneuten Passkey (das Entitlement existiert schon).
-identityRouter.post('/share/:verifyRequestId', (req, res) => {
+identityRouter.post('/share/:verifyRequestId', async (req, res) => {
   const vr = getVerifyRequest.get(req.params.verifyRequestId);
   if (!vr || vr.status !== 'pending' || vr.expires_at < now()) {
     return res.status(400).json({ error: 'Verifizierungsanfrage ungültig oder abgelaufen.' });
   }
   const project = getProject.get(vr.project_id);
-  const check = policyCheck(project, req.user.id, [vr.policy_id]);
+  const check = await policyCheckLive(project, req.user.id, [vr.policy_id]);
   if (!check.ok) return res.status(403).json({ error: 'Policy noch nicht erfüllt.', missing: check.missing });
   updateVerifyRequestStatus.run('verified', vr.id);
   res.json({ ok: true });

@@ -71,6 +71,8 @@ describe('Master-Key-Rotation', () => {
       createProject('u1', { name: 'P', network: 'testnet', allowedOrigins: [] });
       ensureInstanceIssuer();
       await issueCheckedAgeCredential('u1', { ageOver16: true, ageOver18: true }, { sandbox: false });
+      db.db.prepare("INSERT INTO issuers (id, user_id, network, did, name, join_code, created_at) VALUES ('i1','u1','testnet','did:iota:x','SV','c',1)").run();
+      db.db.prepare("INSERT INTO issuer_members (id, issuer_id, user_id, label_ciphertext, created_at) VALUES ('m1','i1','u1',?,1)").run(encrypt(Buffer.from('Anna')));
       db.db.prepare("INSERT INTO credentials_vault (id, user_id, type, issuer_did, format, ciphertext, demo, expires_at, created_at) VALUES ('vc1','u1','AgeCredential','did:x','jwt-vc',?,1,9999999999,1)").run(encrypt(Buffer.from('jwt')));
       createAgentStation('u1', { label: 'S' });
       ${DUMP}

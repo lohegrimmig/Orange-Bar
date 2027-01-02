@@ -402,6 +402,47 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS idx_age_checks_user ON age_checks(user_id, created_at);
   `,
+  // v20: Altersprüfung gegen weitergeleitete Links. return_hash = SHA-256 des Einmal-Codes in der
+  // Rückkehr-Adresse, confirmed_at = Inhaber hat auf dem Scan-Gerät per Passkey bestätigt.
+  // Neue Status: 'unconfirmed' (Bestätigung fehlt), 'foreign' (Rückkehr in ein anderes Konto).
+  `
+  ALTER TABLE age_checks ADD COLUMN return_hash TEXT;
+  ALTER TABLE age_checks ADD COLUMN confirmed_at INTEGER;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_age_checks_return ON age_checks(return_hash);
+  `,
+  // v21: Nachprüfung auf Sperrung bei did:iota-Ausstellern. status_ref = Schlüssel-ID und
+  // Sperrlisten-Eintrag (JSON, keine Inhalte), status_checked_at = letzte erfolgreiche Prüfung.
+  `
+  ALTER TABLE entitlements ADD COLUMN status_ref TEXT;
+  ALTER TABLE entitlements ADD COLUMN status_checked_at INTEGER;
+  `,
+  // v22: Aussteller-Seite für Vereine. Der Signaturschlüssel bleibt beim Verein (Passkey);
+  // gespeichert werden nur öffentliche Angaben und der verschlüsselte Name, den das Mitglied angibt.
+  `
+  CREATE TABLE IF NOT EXISTS issuers (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    network     TEXT NOT NULL,
+    did         TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    join_code   TEXT NOT NULL UNIQUE,
+    created_at  INTEGER NOT NULL,
+    UNIQUE (user_id, network)
+  );
+  CREATE TABLE IF NOT EXISTS issuer_members (
+    id               TEXT PRIMARY KEY,
+    issuer_id        TEXT NOT NULL REFERENCES issuers(id) ON DELETE CASCADE,
+    user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label_ciphertext BLOB NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'requested',  -- requested | issued | revoked
+    status_index     INTEGER,                            -- Platz in der Sperrliste
+    credential_id    TEXT,
+    expires_at       INTEGER,
+    created_at       INTEGER NOT NULL,
+    UNIQUE (issuer_id, user_id),
+    UNIQUE (issuer_id, status_index)
+  );
+  `,
 ];
 
 function migrate() {
@@ -573,15 +614,45 @@ export const deleteVaultCredential = db.prepare('DELETE FROM credentials_vault W
 
 // --- Identity: Entitlements ---
 export const upsertEntitlement = db.prepare(`
-  INSERT INTO entitlements (user_id, project_id, policy_id, issuer_did, proof_hash, verified_at, expires_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO entitlements (user_id, project_id, policy_id, issuer_did, proof_hash, verified_at, expires_at,
+    status_ref, status_checked_at)
+  VALUES (@userId, @projectId, @policyId, @issuerDid, @proofHash, @verifiedAt, @expiresAt, @statusRef, @verifiedAt)
   ON CONFLICT(user_id, project_id, policy_id) DO UPDATE SET
     issuer_did = excluded.issuer_did, proof_hash = excluded.proof_hash,
-    verified_at = excluded.verified_at, expires_at = excluded.expires_at`);
+    verified_at = excluded.verified_at, expires_at = excluded.expires_at,
+    status_ref = excluded.status_ref, status_checked_at = excluded.status_checked_at`);
+// proof_hash: ein inzwischen neu vorgelegter Nachweis bleibt unberührt.
+export const markEntitlementChecked = db.prepare(
+  'UPDATE entitlements SET status_checked_at = ? WHERE user_id = ? AND project_id = ? AND policy_id = ? AND proof_hash = ?');
+export const deleteEntitlement = db.prepare(
+  'DELETE FROM entitlements WHERE user_id = ? AND project_id = ? AND policy_id = ? AND proof_hash = ?');
 export const getEntitlement = db.prepare(
   'SELECT * FROM entitlements WHERE user_id = ? AND project_id = ? AND policy_id = ?');
 export const listEntitlements = db.prepare(
   'SELECT project_id, policy_id, issuer_did, verified_at, expires_at FROM entitlements WHERE user_id = ?');
+
+// --- Identity: Aussteller-Seite (Vereine) ---
+export const insertIssuer = db.prepare(`
+  INSERT INTO issuers (id, user_id, network, did, name, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+export const getIssuerByUser = db.prepare('SELECT * FROM issuers WHERE user_id = ? AND network = ?');
+export const getIssuerByJoinCode = db.prepare('SELECT * FROM issuers WHERE join_code = ?');
+export const issuerOwnedBy = db.prepare('SELECT 1 FROM issuers WHERE did = ? AND user_id = ?');
+export const setIssuerJoinCode = db.prepare('UPDATE issuers SET join_code = ? WHERE id = ?');
+export const requestMembership = db.prepare(`
+  INSERT INTO issuer_members (id, issuer_id, user_id, label_ciphertext, created_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(issuer_id, user_id) DO UPDATE SET status = 'requested', label_ciphertext = excluded.label_ciphertext,
+    status_index = NULL, expires_at = NULL, created_at = excluded.created_at
+  WHERE status = 'revoked'`);
+export const listIssuerMembers = db.prepare(
+  'SELECT * FROM issuer_members WHERE issuer_id = ? ORDER BY created_at DESC, rowid DESC');
+export const getIssuerMember = db.prepare('SELECT * FROM issuer_members WHERE id = ? AND issuer_id = ?');
+export const getMembership = db.prepare('SELECT * FROM issuer_members WHERE issuer_id = ? AND user_id = ?');
+export const setMemberStatusIndex = db.prepare('UPDATE issuer_members SET status_index = ? WHERE id = ?');
+export const markMemberIssued = db.prepare(
+  "UPDATE issuer_members SET status = 'issued', credential_id = ?, expires_at = ? WHERE id = ?");
+export const markMemberRevoked = db.prepare("UPDATE issuer_members SET status = 'revoked' WHERE id = ? AND status = 'issued'");
+export const deleteIssuerMember = db.prepare('DELETE FROM issuer_members WHERE id = ?');
+export const deleteEntitlementsOfIssuer = db.prepare('DELETE FROM entitlements WHERE user_id = ? AND issuer_did = ?');
 
 // --- Identity: Trust-Registry ---
 export const insertTrustedIssuer = db.prepare(`
@@ -610,8 +681,11 @@ export const insertVerifiedIssuer = db.prepare(
 
 // --- Identity: Altersprüfung mit Ausweis ---
 export const insertAgeCheck = db.prepare(`
-  INSERT INTO age_checks (id, user_id, session_id, workflow_id, url, created_at, expires_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  INSERT INTO age_checks (id, user_id, session_id, workflow_id, url, return_hash, created_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+export const ageCheckByReturnHash = db.prepare('SELECT * FROM age_checks WHERE return_hash = ?');
+export const confirmAgeCheck = db.prepare(
+  "UPDATE age_checks SET confirmed_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'");
 export const latestAgeCheck = db.prepare(
   'SELECT * FROM age_checks WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1');
 export const countAgeChecksSince = db.prepare(

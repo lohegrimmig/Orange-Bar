@@ -746,6 +746,7 @@ npm test          # Unit-Tests (node:test): Crypto, Wallet, TOTP, Gas, Projekte,
                   #   sowie iota-sign (Signatur-Parität zum SDK) und PRF-Wrapping
 npm run test:e2e     # Mobile-E2E im Custodial-Modus (iPhone + Android emuliert, virtueller Passkey mit PRF)
 npm run test:e2e:nc  # dasselbe im Non-Custodial-Modus (Standard in Produktion)
+npm run test:e2e:club # Aussteller-Seite für Vereine (Blockchain simuliert)
 npm run icons     # App-Icons neu erzeugen
 ```
 

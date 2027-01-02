@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0b09" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Orange-Bar · Verein</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="guide club">
+  <div class="bg-mesh" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-bar"></span> Orange-Bar</a>
+    <button id="lang" class="net-pill" type="button"></button>
+  </header>
+
+  <main>
+    <p id="msg" class="msg" role="status"></p>
+
+    <section id="v-login" class="card glass hidden">
+      <h1 data-de="Mitgliedsnachweise" data-en="Membership proofs"></h1>
+      <p data-de="Melde dich zuerst in deiner Wallet an. Danach geht es hier weiter." data-en="Sign in to your wallet first. You will then return here."></p>
+      <button id="btn-login" class="primary big" type="button" data-de="Zur Anmeldung" data-en="Go to sign-in"></button>
+    </section>
+
+    <!-- Mitglied: über den Einladungslink -->
+    <section id="v-join" class="card glass hidden">
+      <p class="muted small" data-de="Einladung von" data-en="Invitation from"></p>
+      <h1 id="join-name"></h1>
+      <p class="guide-warn small" data-de="Orange-Bar prüft den Namen des Vereins nicht. Mach nur weiter, wenn du den Link direkt vom Verein hast."
+         data-en="Orange-Bar does not verify the club’s name. Only continue if you got this link directly from the club."></p>
+      <form id="join-form" class="hidden">
+        <label for="join-label" data-de="Dein Name (nur der Verein und der Wallet-Betreiber können ihn sehen)" data-en="Your name (only the club and the wallet operator can see it)"></label>
+        <input id="join-label" maxlength="60" autocomplete="name" required />
+        <button class="primary big" type="submit" data-de="Nachweis anfragen" data-en="Request proof"></button>
+      </form>
+      <p id="join-state" class="strong"></p>
+      <button id="btn-withdraw" class="secondary hidden" type="button" data-de="Anfrage zurückziehen" data-en="Withdraw request"></button>
+      <p class="muted small wrap" id="join-did"></p>
+    </section>
+
+    <!-- Verein: einrichten -->
+    <section id="v-setup" class="card glass hidden">
+      <h1 data-de="Verein einrichten" data-en="Set up your club"></h1>
+      <p data-de="Stelle deinen Mitgliedern digitale Nachweise aus und sperre sie, wenn jemand austritt."
+         data-en="Issue digital proofs to your members and revoke them when someone leaves."></p>
+      <ul>
+        <li data-de="Auf die Blockchain kommen nur dein öffentlicher Schlüssel und eine Sperrliste mit Nummern, keine Namen." data-en="Only your public key and a revocation list of numbers go on the blockchain, no names."></li>
+        <li data-de="Einrichten und Sperren kosten eine kleine IOTA-Gebühr. Ausstellen ist kostenlos." data-en="Setup and revocation cost a small IOTA fee. Issuing is free."></li>
+        <li data-de="Wer deinen Passkey hat, kann im Namen des Vereins ausstellen. Nutze am besten ein eigenes Vereinskonto." data-en="Anyone with your passkey can issue on the club’s behalf. Ideally use a separate club account."></li>
+      </ul>
+      <p id="setup-blocked" class="warn hidden" data-de="Dafür brauchst du eine Self-Custody-Wallet (Schlüssel nur auf deinem Gerät)." data-en="This requires a self-custody wallet (key only on your device)."></p>
+      <form id="setup-form">
+        <label for="club-name" data-de="Name des Vereins (später nicht änderbar)" data-en="Name of the club (cannot be changed later)"></label>
+        <input id="club-name" maxlength="60" autocomplete="organization" required />
+        <button class="primary big" type="submit" data-de="Mit Passkey einrichten" data-en="Set up with passkey"></button>
+      </form>
+      <p class="muted small"><span data-de="Netzwerk:" data-en="Network:"></span> <span class="net-name"></span></p>
+    </section>
+
+    <!-- Verein: Verwaltung -->
+    <div id="v-club" class="hidden">
+      <h1 id="club-title"></h1>
+      <p id="testnet-note" class="guide-warn small hidden" data-de="Testnetz: Diese Nachweise gelten nicht für Mainnet-Projekte." data-en="Test network: these proofs are not valid for mainnet projects."></p>
+      <p id="chain-note" class="warn small hidden" data-de="Die Blockchain ist gerade nicht erreichbar. Der Sperrstatus kann veraltet sein." data-en="The blockchain is currently unreachable. Revocation status may be outdated."></p>
+
+      <section class="card glass">
+        <h2 data-de="Mitglieder einladen" data-en="Invite members"></h2>
+        <p class="small" data-de="Schicke diesen Link deinen Mitgliedern oder zeige den QR-Code. Du entscheidest danach über jede Anfrage." data-en="Send this link to your members or show the QR code. You then decide on every request."></p>
+        <div id="join-qr" class="qr-box"></div>
+        <p id="join-link" class="small wrap"></p>
+        <button id="btn-copy" class="secondary" type="button" data-de="Link kopieren" data-en="Copy link"></button>
+        <button id="btn-rotate" class="ghost small" type="button" data-de="Link ersetzen" data-en="Replace link"></button>
+      </section>
+
+      <section class="card glass">
+        <h2 data-de="Anfragen" data-en="Requests"></h2>
+        <p class="small" data-de="Prüfe, ob du die Person wirklich kennst. Den Namen gibt sie selbst an." data-en="Check that you really know the person. They enter the name themselves."></p>
+        <label for="months" data-de="Gültig für" data-en="Valid for"></label>
+        <select id="months">
+          <option value="3" data-de="3 Monate" data-en="3 months"></option>
+          <option value="12" selected data-de="1 Jahr" data-en="1 year"></option>
+          <option value="24" data-de="2 Jahre" data-en="2 years"></option>
+        </select>
+        <div id="requests"></div>
+        <button id="btn-all" class="primary hidden" type="button" data-de="Alle annehmen" data-en="Accept all"></button>
+      </section>
+
+      <section class="card glass">
+        <h2 data-de="Mitglieder" data-en="Members"></h2>
+        <div id="members"></div>
+      </section>
+
+      <section class="card glass">
+        <h2 data-de="Nachweis im eigenen Spiel oder in der App abfragen" data-en="Check the proof in your own game or app"></h2>
+        <p class="small" data-de="In Projekten dieses Kontos gelten deine Nachweise automatisch:" data-en="Your proofs are accepted automatically in this account’s projects:"></p>
+        <pre>await ob.requestVerification({ policy: 'cred:MemberCredential' })</pre>
+        <p class="muted small"><span data-de="Aussteller-Kennung:" data-en="Issuer ID:"></span> <span id="club-did" class="wrap"></span></p>
+      </section>
+    </div>
+  </main>
+  <script src="/vendor/qrcode.js"></script>
+  <script type="module" src="/verein.js"></script>
+</body>
+</html>

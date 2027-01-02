@@ -69,3 +69,13 @@ export async function signOid4vpJwt({ holderDid, audience, nonce, verifiableCred
 export function chosenOid4vpMatch(matches, credentialId) {
   return (matches || []).find((m) => m.id === credentialId) || null;
 }
+
+/** Mitgliedsnachweis unterschreiben. Nur Nachweise dieses Ausstellers – nie beliebige Serverdaten. */
+export async function signMemberCredential(signingInput, issuerDid, secretSeed) {
+  const [header, payload] = signingInput.split('.').map((p) => JSON.parse(
+    new TextDecoder().decode(Uint8Array.from(atob(p.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))));
+  if (header.alg !== 'EdDSA' || payload.iss !== issuerDid || payload.vc?.type?.[1] !== 'MemberCredential') {
+    throw new Error('Unerwarteter Inhalt – nicht unterschrieben.');
+  }
+  return `${signingInput}.${b64uBytes(await ed.signAsync(new TextEncoder().encode(signingInput), secretSeed))}`;
+}

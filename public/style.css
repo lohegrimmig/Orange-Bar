@@ -723,3 +723,22 @@ button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .iota-wallet-hint { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .iota-wallet-hint p { margin: 6px 0; }
 .iota-wallet-hint a { color: #ff9a3d; }
+
+/* ---------- Aussteller-Seite für Vereine ---------- */
+.club label { display: block; margin: 12px 0 6px; }
+.club button.ghost { background: transparent; color: var(--text); border: 1px solid var(--card-border); }
+.club .cred-item { flex-wrap: wrap; margin-top: 10px; }
+.club .cred-main { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+.club .cred-item button { flex: 1; width: auto; margin: 0; }
+.club select {
+  width: 100%; padding: 12px; border-radius: 12px; font: inherit;
+  color: var(--text); background: #171310; border: 1px solid var(--card-border);
+}
+.club pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Meldungen bleiben auch beim Scrollen sichtbar. */
+.club #msg:not(:empty) {
+  position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 30;
+  max-width: 560px; margin: 0 auto; padding: 14px 16px; border-radius: 14px; overflow-wrap: anywhere;
+  background: #1d1814; border: 1px solid var(--card-border); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+.club main { padding-bottom: 110px; }
