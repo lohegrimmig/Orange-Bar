@@ -24,6 +24,7 @@ export function dbHasEncryptedData(dbPath = config.dbPath) {
       'SELECT 1 FROM users WHERE totp_secret IS NOT NULL LIMIT 1',
       'SELECT 1 FROM credentials_vault LIMIT 1',
       'SELECT 1 FROM instance_issuer LIMIT 1',
+      'SELECT 1 FROM verified_issuer LIMIT 1',
       'SELECT 1 FROM agent_stations LIMIT 1',
     ];
     for (const q of probes) {

@@ -18,6 +18,7 @@ import { projectsRouter } from './routes/projects.js';
 import { directoryRouter } from './routes/directory.js';
 import { recheckListings } from './directory.js';
 import { identityRouter, verifyRouter } from './routes/identity.js';
+import { didResolverRouter } from './routes/did-resolver.js';
 import { facilitatorRouter } from './routes/facilitator.js';
 import { ilfRouter } from './routes/ilf.js';
 import { legalRouter } from './routes/legal.js';
@@ -29,6 +30,7 @@ import { checkMasterKey } from './key-check.js';
 import { securityHeaders } from './security-headers.js';
 import { trustProxyFromEnv, describeTrustProxy, proxyMisconfigWarning } from './client-ip.js';
 import { mintlyLoginSecretFromEnv, appLoginStatus, trustedEngineOriginsFromEnv } from './lib/mintlyShopLink.js';
+import { logWaltidIntegrationHints } from './identity/waltid-startup.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Falscher Master-Key → sofort abbrechen statt später überall Entschlüsselungsfehler.
@@ -98,6 +100,7 @@ app.use('/api/directory', directoryRouter);
 app.use('/api/pay', payRouter);
 app.use('/api/agent', agentRouter);
 app.use('/api/identity', identityRouter);
+app.use('/api/did', didResolverRouter);
 app.use('/api/verify', verifyRouter);
 app.use('/api/ilf', ilfRouter);
 app.use('/api/facilitator', facilitatorRouter);
@@ -200,6 +203,10 @@ app.listen(...listenArgs, () => {
     logAppLoginStatus([...config.trustedAppOrigins, ...trustedEngineOriginsFromEnv()]);
   }
   logAdminStatus();
+  logWaltidIntegrationHints();
+  if (!config.diditApiKey !== !config.diditWorkflowId) {
+    console.warn('[orange-bar] ⚠️  Altersprüfung aus: ORANGE_DIDIT_API_KEY und ORANGE_DIDIT_WORKFLOW_ID müssen beide gesetzt sein.');
+  }
   if (keyCheck.status === 'recorded-existing') console.log('[orange-bar] Master-Key-Fingerabdruck gespeichert (Bestandsdaten) – ab jetzt wird ein falscher Key beim Start erkannt.');
   console.log(`[orange-bar] Trust proxy: ${describeTrustProxy(trustProxy)}`);
   console.log(`[orange-bar] RP-ID: ${config.rpId} | Origins: ${config.origins.join(', ')}`);

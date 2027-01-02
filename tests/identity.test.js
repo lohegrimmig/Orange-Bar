@@ -16,7 +16,7 @@ const { didKeyFromPublicKey, publicKeyFromDidKey, base58btcEncode, base58btcDeco
   await import('../server/identity/didkey.js');
 const { signCredentialJwt, verifyCredentialJwt, proofHash, nowSec } = await import('../server/identity/vc.js');
 const { ageFlags, issueDemoAgeCredential, getUserDid, ensureInstanceIssuer } = await import('../server/identity/issuer.js');
-const { evaluateAndGrant, policyCheck, requiredPolicyIds } = await import('../server/identity/policy.js');
+const { evaluateAndGrant, policyCheck, requiredPolicyIds, policyRequirement } = await import('../server/identity/policy.js');
 const {
   insertUser, getWalletByUser, insertTrustedIssuer, getEntitlement, insertProject, now,
 } = await import('../server/db.js');
@@ -165,6 +165,12 @@ test('Policy-Engine: falsches Prädikat (ageOver18=false) wird abgelehnt', async
   const result = evaluateAndGrant({ project, userId: 'idu-3', policyId: 'age18', vcPayload: payload, jwt });
   assert.equal(result.ok, false);
   assert.equal(result.code, 'predicate-failed');
+});
+
+test('Policy-Engine: cred:OpenBadgeCredential (nur Typ) ist definiert', () => {
+  const req = policyRequirement('cred:OpenBadgeCredential');
+  assert.equal(req.credentialType, 'OpenBadgeCredential');
+  assert.equal(req.mode, 'type-only');
 });
 
 test('Policy-Engine: unbekannter Aussteller (nicht in Trust-Registry) wird abgelehnt', async () => {

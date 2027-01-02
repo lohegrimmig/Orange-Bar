@@ -12,6 +12,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: 'projects', column: 'station_key_ciphertext' },
   { table: 'credentials_vault', column: 'ciphertext' },
   { table: 'instance_issuer', column: 'key_ciphertext' },
+  { table: 'verified_issuer', column: 'key_ciphertext' },
   { table: 'agent_stations', column: 'key_ciphertext' },
 ];
 

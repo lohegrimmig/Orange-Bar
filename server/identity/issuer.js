@@ -13,33 +13,40 @@ import { encrypt, decrypt } from '../crypto.js';
 import { didKeyFromPublicKey } from './didkey.js';
 import { signCredentialJwt, nowSec } from './vc.js';
 import {
-  getInstanceIssuer, insertInstanceIssuer, insertTrustedIssuer,
+  getInstanceIssuer, insertInstanceIssuer, getVerifiedIssuer, insertVerifiedIssuer, insertTrustedIssuer,
   getWalletByUser, setWalletPublicKey,
   insertVaultCredential, now,
 } from '../db.js';
 import { loadKeypair } from '../wallet.js';
 
 const DEMO_CREDENTIAL_TTL = 180 * 24 * 3600; // 180 Tage
+const VERIFIED_CREDENTIAL_TTL = 365 * 24 * 3600; // 1 Jahr, danach neue Ausweisprüfung
 
-/** Instanz-Aussteller sicherstellen (Keypair + did:key, wie die Gas Station verwahrt). */
-export function ensureInstanceIssuer() {
-  let row = getInstanceIssuer.get();
-  if (!row) {
+/** Aussteller-Keypair einmalig anlegen (verschlüsselt, wie die Gas Station verwahrt). */
+function ensureIssuerRow(get, insert, label) {
+  if (!get.get()) {
     const keypair = new Ed25519Keypair();
     const did = didKeyFromPublicKey(keypair.getPublicKey().toRawBytes());
-    insertInstanceIssuer.run(did, encrypt(Buffer.from(keypair.getSecretKey(), 'utf8')), now());
-    row = getInstanceIssuer.get();
-    console.log(`[orange-bar] Instanz-Aussteller (Demo) angelegt: ${did}`);
+    insert.run(did, encrypt(Buffer.from(keypair.getSecretKey(), 'utf8')), now());
+    console.log(`[orange-bar] ${label} angelegt: ${did}`);
   }
+  return get.get();
+}
+
+/** Demo-Aussteller sicherstellen. */
+export function ensureInstanceIssuer() {
+  const row = ensureIssuerRow(getInstanceIssuer, insertInstanceIssuer, 'Instanz-Aussteller (Demo)');
   // Trust-Registry: Demo-Aussteller für AgeCredentials (demo=1 → Mainnet lehnt ab).
   insertTrustedIssuer.run('instance', 'AgeCredential', row.did,
     1, 'Demo-Aussteller der Instanz – in Entwicklung: wird durch eID/KYC-Aussteller ersetzt, sobald veröffentlicht');
   return row;
 }
 
-function loadInstanceIssuerKeypair() {
-  const row = ensureInstanceIssuer();
-  return { keypair: Ed25519Keypair.fromSecretKey(decrypt(row.key_ciphertext).toString('utf8')), did: row.did };
+/** Aussteller für Nachweise nach echter Ausweisprüfung – eigener Schlüssel, gilt auch für Mainnet. */
+function ensureVerifiedIssuer() {
+  const row = ensureIssuerRow(getVerifiedIssuer, insertVerifiedIssuer, 'Aussteller (Ausweisprüfung)');
+  insertTrustedIssuer.run('instance', 'AgeCredential', row.did, 0, 'Altersnachweis nach Ausweisprüfung (Didit)');
+  return row;
 }
 
 /**
@@ -74,23 +81,30 @@ export function ageFlags(birthdateStr, at = new Date()) {
   return { ageOver16: age >= 16, ageOver18: age >= 18 };
 }
 
-/**
- * DEMO: Alters-Credential per Selbstauskunft ausstellen und im Vault ablegen.
- * Es enthält NUR die booleschen Flags (ageOver16/18) – das Geburtsdatum wird
- * nach der Berechnung verworfen und nirgends gespeichert.
- */
-export async function issueDemoAgeCredential(userId, birthdateStr) {
+/** AgeCredential signieren und im Vault ablegen – enthält nur ageOver16/18, kein Geburtsdatum. */
+async function issueAgeCredential(userId, claims, { issuerRow, demo, ttl }) {
   const subjectDid = getUserDid(userId);
-  if (!subjectDid) throw new Error('Für dieses Konto ist noch keine Identity verfügbar (Self-Custody: folgt in Phase 3).');
-  const claims = ageFlags(birthdateStr); // Geburtsdatum verlässt diese Funktion nicht
-  const { keypair, did } = loadInstanceIssuerKeypair();
-  const expiresAt = nowSec() + DEMO_CREDENTIAL_TTL;
+  if (!subjectDid) throw new Error('Für dieses Konto ist noch keine Identity verfügbar – zuerst Wallet anlegen.');
+  const issuerKeypair = Ed25519Keypair.fromSecretKey(decrypt(issuerRow.key_ciphertext).toString('utf8'));
+  const expiresAt = nowSec() + ttl;
   const jwt = await signCredentialJwt({
-    issuerKeypair: keypair, issuerDid: did, subjectDid,
-    type: 'AgeCredential', claims, expiresAt, demo: true,
+    issuerKeypair, issuerDid: issuerRow.did, subjectDid, type: 'AgeCredential', claims, expiresAt, demo,
   });
   const id = randomUUID();
-  insertVaultCredential.run(id, userId, 'AgeCredential', did, 'jwt-vc',
-    encrypt(Buffer.from(jwt, 'utf8')), 1, expiresAt, now());
-  return { id, type: 'AgeCredential', issuerDid: did, demo: true, expiresAt, claims };
+  insertVaultCredential.run(id, userId, 'AgeCredential', issuerRow.did, 'jwt-vc',
+    encrypt(Buffer.from(jwt, 'utf8')), demo ? 1 : 0, expiresAt, now());
+  return { id, type: 'AgeCredential', issuerDid: issuerRow.did, demo, expiresAt, claims };
+}
+
+/** DEMO: Alters-Credential per Selbstauskunft. Das Geburtsdatum verlässt diese Funktion nicht. */
+export async function issueDemoAgeCredential(userId, birthdateStr) {
+  const claims = ageFlags(birthdateStr);
+  return issueAgeCredential(userId, claims, { issuerRow: ensureInstanceIssuer(), demo: true, ttl: DEMO_CREDENTIAL_TTL });
+}
+
+/** Nach Ausweisprüfung (didit.js). Sandbox-Ergebnisse kommen vom Demo-Aussteller → nie für Mainnet. */
+export async function issueCheckedAgeCredential(userId, claims, { sandbox }) {
+  return issueAgeCredential(userId, claims, sandbox
+    ? { issuerRow: ensureInstanceIssuer(), demo: true, ttl: DEMO_CREDENTIAL_TTL }
+    : { issuerRow: ensureVerifiedIssuer(), demo: false, ttl: VERIFIED_CREDENTIAL_TTL });
 }

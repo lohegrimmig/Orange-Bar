@@ -356,6 +356,52 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS idx_pay_project ON pay_requests(project_id, status);
   `,
+  // v17: On-Chain did:iota je Nutzer und Netzwerk (eine aktive Identität pro Netz).
+  `
+  CREATE TABLE IF NOT EXISTS user_iota_dids (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    network     TEXT NOT NULL,
+    did         TEXT NOT NULL,
+    object_id   TEXT,
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending | active | deactivated
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, network)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_user_iota_dids_did ON user_iota_dids(did);
+  `,
+  // v18: v1.8.0 trug Aussteller hochgeladener Nachweise ungeprüft als vertrauenswürdig
+  // ein. Diese Einträge und die darauf beruhenden Entitlements entfernen.
+  `
+  DELETE FROM entitlements WHERE EXISTS (
+    SELECT 1 FROM trusted_issuers t
+    WHERE t.issuer_did = entitlements.issuer_did AND t.scope = 'instance' AND t.demo = 0
+      AND (t.note LIKE 'walt.id OID4VCI (%' OR t.note = 'OID4VCI external issuer'));
+  DELETE FROM trusted_issuers
+  WHERE scope = 'instance' AND demo = 0
+    AND (note LIKE 'walt.id OID4VCI (%' OR note = 'OID4VCI external issuer');
+  `,
+  // v19: Altersprüfung mit Ausweis. Eigener Aussteller-Schlüssel für geprüfte Nachweise
+  // (getrennt vom Demo-Aussteller); age_checks enthält bewusst keine Ausweisdaten.
+  `
+  CREATE TABLE IF NOT EXISTS verified_issuer (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    did            TEXT NOT NULL,
+    key_ciphertext BLOB NOT NULL,
+    created_at     INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS age_checks (
+    id          TEXT PRIMARY KEY,           -- zufällig, zugleich vendor_data beim Prüfdienst
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id  TEXT NOT NULL UNIQUE,       -- Sitzung beim Prüfdienst
+    workflow_id TEXT NOT NULL,
+    url         TEXT,                       -- nur solange offen
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending|issued|declined|expired|underage
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_age_checks_user ON age_checks(user_id, created_at);
+  `,
 ];
 
 function migrate() {
@@ -558,8 +604,35 @@ export const insertInstanceIssuer = db.prepare(
   'INSERT INTO instance_issuer (id, did, key_ciphertext, created_at) VALUES (1, ?, ?, ?)');
 
 // --- Identity: Projekt-Policy ---
+export const getVerifiedIssuer = db.prepare('SELECT * FROM verified_issuer WHERE id = 1');
+export const insertVerifiedIssuer = db.prepare(
+  'INSERT INTO verified_issuer (id, did, key_ciphertext, created_at) VALUES (1, ?, ?, ?)');
+
+// --- Identity: Altersprüfung mit Ausweis ---
+export const insertAgeCheck = db.prepare(`
+  INSERT INTO age_checks (id, user_id, session_id, workflow_id, url, created_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`);
+export const latestAgeCheck = db.prepare(
+  'SELECT * FROM age_checks WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1');
+export const countAgeChecksSince = db.prepare(
+  'SELECT COUNT(*) AS n FROM age_checks WHERE user_id = ? AND created_at > ?');
+// Nur offene Prüfungen wechseln den Status – verhindert doppeltes Ausstellen.
+export const finishAgeCheck = db.prepare(
+  "UPDATE age_checks SET status = ?, url = NULL WHERE id = ? AND status = 'pending'");
+export const reopenAgeCheck = db.prepare("UPDATE age_checks SET status = 'pending' WHERE id = ? AND status = 'issued'");
 export const setProjectAgePolicy = db.prepare(
   'UPDATE projects SET age_policy = ? WHERE id = ? AND barkeeper_id = ?');
+
+// --- IOTA on-chain DIDs ---
+export const upsertUserIotaDid = db.prepare(`
+  INSERT INTO user_iota_dids (user_id, network, did, object_id, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(user_id, network) DO UPDATE SET
+    did = excluded.did, object_id = excluded.object_id,
+    status = excluded.status, updated_at = excluded.updated_at`);
+export const getUserIotaDid = db.prepare(
+  'SELECT * FROM user_iota_dids WHERE user_id = ? AND network = ?');
+export const getUserIotaDidByDid = db.prepare('SELECT * FROM user_iota_dids WHERE did = ?');
 
 // --- Agent-Tokens (KI, Propose-only) ---
 export const insertAgentToken = db.prepare(`
@@ -692,6 +765,8 @@ export function cleanupExpired() {
   db.prepare("UPDATE pay_requests SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").run(t);
   db.prepare("UPDATE verify_requests SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").run(t);
   db.prepare('DELETE FROM entitlements WHERE expires_at < ?').run(t);
+  db.prepare("UPDATE age_checks SET status = 'expired', url = NULL WHERE status = 'pending' AND expires_at < ?").run(t);
+  db.prepare('DELETE FROM age_checks WHERE expires_at < ?').run(t - 30 * 24 * 3600);
   // Abgelaufene Agent-Tokens soft-revoken (Audit bleibt).
   db.prepare('UPDATE agent_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND expires_at < ?').run(t, t);
 }

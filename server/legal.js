@@ -149,6 +149,8 @@ export function renderPrivacyHtml() {
       <li>Transaktions-Metadaten und Aktivitätsanzeige (On-Chain-Daten sind öffentlich)</li>
       <li>Push-Abonnements (falls aktiviert), Barkeeper-Projektdaten</li>
       ${custody}
+      ${config.diditApiKey && config.diditWorkflowId ? `<li><strong>Altersprüfung (freiwillig):</strong> Ausweis und Gesicht prüft der Dienst Didit; er verarbeitet dabei Ausweisdaten und Bilder.
+      Wir speichern nur das Ergebnis („über 16/18: ja/nein“) und den Zeitpunkt, keine Ausweisdaten.</li>` : ''}
     </ul>
     <h2>2. Zwecke & Rechtsgrundlagen</h2>
     <p>Bereitstellung der Wallet, Authentifizierung, Zahlungs- und Verifizierungs-Flows

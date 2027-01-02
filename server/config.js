@@ -33,6 +33,15 @@ export const TRUSTED_APP_ORIGINS = originList([
   process.env.ORANGE_ILF_ENGINE_ORIGINS || '',
 ].join(','));
 
+/** "Typ=did:key:…,Typ2=did:key:…" → [{ credentialType, issuerDid }]; Ungültiges → Startfehler. */
+export function parseTrustedIssuers(raw) {
+  return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
+    const m = /^([^=\s]+)\s*=\s*(did:key:z[1-9A-HJ-NP-Za-km-z]+)$/.exec(entry);
+    if (!m) throw new Error(`ORANGE_TRUSTED_ISSUERS: ungültiger Eintrag „${entry}“ (erwartet: CredentialTyp=did:key:z…).`);
+    return { credentialType: m[1], issuerDid: m[2] };
+  });
+}
+
 export const config = {
   version: APP_VERSION,
   port: PORT,
@@ -95,4 +104,23 @@ export const config = {
   })(),
   barkeeperAllowlist: (process.env.ORANGE_BARKEEPER_ALLOWLIST || '')
     .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+
+  // Altersprüfung mit Ausweis über Didit (server/identity/didit.js) – beides nötig, sonst aus.
+  diditApiKey: (process.env.ORANGE_DIDIT_API_KEY || '').trim(),
+  diditWorkflowId: (process.env.ORANGE_DIDIT_WORKFLOW_ID || '').trim(),
+
+  // IOTA Identity (did:iota) — standardmäßig aktiv; Mainnet-DID-Schreiboperationen extra absichern.
+  identityIotaEnabled: process.env.ORANGE_IDENTITY_IOTA !== '0',
+  identityAllowMainnetWrite: process.env.ORANGE_IDENTITY_ALLOW_MAINNET === '1',
+
+  // walt.id Community Stack (Issuer2 / Verifier2) — leer = nicht angebunden.
+  waltidIssuerBaseUrl: (process.env.ORANGE_WALTID_ISSUER_URL || '').replace(/\/+$/, ''),
+  waltidVerifierBaseUrl: (process.env.ORANGE_WALTID_VERIFIER_URL || '').replace(/\/+$/, ''),
+  // Test-Offers über Issuer2-Management-API (nur mit ORANGE_WALTID_DEV=1 oder localhost).
+  waltidDevOffers: ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.ORANGE_WALTID_DEV || '').trim().toLowerCase(),
+  ),
+  // Externe Aussteller, deren Nachweise für Policies zählen – nur der Betreiber entscheidet das.
+  trustedIssuers: parseTrustedIssuers(process.env.ORANGE_TRUSTED_ISSUERS),
+  waltidDefaultProfile: (process.env.ORANGE_WALTID_PROFILE || 'openBadgeCredential').trim(),
 };

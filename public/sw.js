@@ -3,7 +3,7 @@
 const CACHE = 'orange-bar-v31';
 const SHELL = [
   '/', '/index.html', '/style.css', '/app.js', '/app-connect.js', '/ob-path.js', '/webauthn-client.js', '/i18n.js',
-  '/prf.js', '/iota-sign.js', '/wallet-key.js', '/vendor/qrcode.js', '/vendor/blake2b.js',
+  '/prf.js', '/iota-sign.js', '/identity-oid4.js', '/wallet-key.js', '/vendor/qrcode.js', '/vendor/blake2b.js',
   '/vendor/noble-ed25519.js', '/manifest.webmanifest', '/icons/icon.svg',
 ];
 

@@ -15,7 +15,7 @@
 
 👉 **The simple guide with ready-made code is at [wallet.mintlylab.com/einbinden.html](https://wallet.mintlylab.com/einbinden.html).** If you run your own wallet, it is there at `/einbinden.html`. Technical details: [sign-in](docs/EXTERNAL_APP_LOGIN.md) · [payments](#in-game-payments-sdk)
 
-## Security – current release **v1.7.3** (December 2026)
+## Security – current release **v1.8.0** (January 2026)
 
 Orange-Bar is a **passkey wallet**: you confirm payments and sensitive steps on your device, not with a traditional password stored on the server.
 
@@ -40,6 +40,13 @@ In the **installed wallet**, the version appears in the footer under **More** (a
 ---
 
 ---
+
+## v1.8.0 (January 2026) — Identity: IOTA DID & walt.id
+
+- **did:iota** (testnet/devnet, self-custody): create and resolve; public DID resolver for `did:key` / `did:iota`.
+- **walt.id:** receive credentials (OID4VCI) and present to verifiers (OID4VP, jwt_vc_json); see `docs/INTEGRATION_IOTA_WALTID.md`.
+- **Games:** verify UI for `cred:*` policies; Identity in Settings split into “For games” / “Advanced”.
+- Release checklist: `docs/RELEASE-Identity.md`.
 
 ## v1.7.3 (December 2026) — Spanish interface completed
 
