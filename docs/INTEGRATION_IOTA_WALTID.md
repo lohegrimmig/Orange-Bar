@@ -139,7 +139,7 @@ Die PWA übergibt diese Felder automatisch, wenn eine Verify-Banner-Session akti
 |-------|--------|
 | Formate | nur **jwt_vc_json** |
 | SD-JWT / mDoc | nicht integriert |
-| Revocation | Verlass auf walt.id-Policies + JWT `exp` |
+| Sperrung | `did:iota`-Aussteller: `RevocationBitmap2022` ([Details](IOTA_ISSUERS.md)); `did:key`: nur JWT `exp` |
 | Mainnet `did:iota` | Schreibzugriff nur mit `ORANGE_IDENTITY_ALLOW_MAINNET=1` |
 | Vollständiger Browser-E2E | manuell oder `ORANGE_WALTID_E2E` Smoke (ohne Passkey) |
 

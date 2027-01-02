@@ -36,8 +36,8 @@ export const TRUSTED_APP_ORIGINS = originList([
 /** "Typ=did:key:…,Typ2=did:key:…" → [{ credentialType, issuerDid }]; Ungültiges → Startfehler. */
 export function parseTrustedIssuers(raw) {
   return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
-    const m = /^([^=\s]+)\s*=\s*(did:key:z[1-9A-HJ-NP-Za-km-z]+)$/.exec(entry);
-    if (!m) throw new Error(`ORANGE_TRUSTED_ISSUERS: ungültiger Eintrag „${entry}“ (erwartet: CredentialTyp=did:key:z…).`);
+    const m = /^([^=\s]+)\s*=\s*(did:key:z[1-9A-HJ-NP-Za-km-z]+|did:iota:(?:[a-z0-9]+:)?0x[0-9a-f]{64})$/.exec(entry);
+    if (!m) throw new Error(`ORANGE_TRUSTED_ISSUERS: ungültiger Eintrag „${entry}“ (erwartet: CredentialTyp=did:key:z… oder CredentialTyp=did:iota:…).`);
     return { credentialType: m[1], issuerDid: m[2] };
   });
 }

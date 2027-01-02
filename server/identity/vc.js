@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as ed from '@noble/ed25519';
 import { publicKeyFromDidKey } from './didkey.js';
+import { verifyIotaCredential } from './iota-issuer.js';
 
 // noble braucht SHA-512; in Node über node:crypto verdrahten.
 ed.etc.sha512Async = async (...msgs) => {
@@ -54,8 +55,8 @@ export async function signCredentialJwt({ issuerKeypair, issuerDid, subjectDid, 
 }
 
 /**
- * Prüft ein JWT-VC: EdDSA-Signatur gegen den did:key des Ausstellers,
- * Zeitfenster (nbf/exp) und Grundstruktur.
+ * Prüft ein JWT-VC: EdDSA-Signatur des Ausstellers (did:key oder did:iota),
+ * Zeitfenster (nbf/exp) und Grundstruktur, bei did:iota auch den Sperrstatus.
  * @returns {Promise<{header:object, payload:object}>} bei Erfolg; wirft sonst.
  */
 export async function verifyCredentialJwt(jwt) {
@@ -67,6 +68,11 @@ export async function verifyCredentialJwt(jwt) {
   if (header.alg !== 'EdDSA') throw new Error(`Unerwarteter Algorithmus: ${header.alg}`);
   if (!payload.iss || !payload.vc || !payload.vc.credentialSubject) {
     throw new Error('Kein Verifiable Credential.');
+  }
+
+  if (String(payload.iss).startsWith('did:iota:')) {
+    await verifyIotaCredential(jwt, payload.iss);
+    return { header, payload };
   }
 
   const publicKey = publicKeyFromDidKey(payload.iss);

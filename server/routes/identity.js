@@ -47,7 +47,7 @@ import {
   presentationSubmissionTarget, submitDirectPost, getVerificationSessionInfo,
 } from '../identity/oid4vp.js';
 import { verifyCredentialJwt } from '../identity/vc.js';
-import { evaluateAndGrant, policyCheck, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
+import { evaluateAndGrant, policyCheckLive, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
 import { originAllowed } from '../projects.js';
 import { returnUrlFields } from '../return-url.js';
 
@@ -211,7 +211,7 @@ identityRouter.delete('/credentials/:id', (req, res) => {
 
 // Entitlement-Status für ein Projekt (Wallet-UI entscheidet, ob verifiziert werden muss).
 // Mit ?policy=… zählt die angefragte Policy statt der des Projekts.
-identityRouter.get('/status/:projectId', (req, res) => {
+identityRouter.get('/status/:projectId', async (req, res) => {
   const project = getProject.get(req.params.projectId);
   if (!project) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
   let required = requiredPolicyIds(project);
@@ -220,7 +220,7 @@ identityRouter.get('/status/:projectId', (req, res) => {
     if (!policyRequirement(policyId)) return res.status(400).json({ error: 'Unbekannte Policy.' });
     required = [policyId];
   }
-  res.json({ required, ...policyCheck(project, req.user.id, required) });
+  res.json({ required, ...await policyCheckLive(project, req.user.id, required) });
 });
 
 // ---------- Nachweis vorlegen: Schritt 1 (Passkey-Challenge) ----------
@@ -319,13 +319,13 @@ identityRouter.post('/present/confirm', async (req, res) => {
 
 // Bereits verifiziert? Dann genügt fürs Teilen mit dem Spiel eine bewusste
 // Bestätigung ohne erneuten Passkey (das Entitlement existiert schon).
-identityRouter.post('/share/:verifyRequestId', (req, res) => {
+identityRouter.post('/share/:verifyRequestId', async (req, res) => {
   const vr = getVerifyRequest.get(req.params.verifyRequestId);
   if (!vr || vr.status !== 'pending' || vr.expires_at < now()) {
     return res.status(400).json({ error: 'Verifizierungsanfrage ungültig oder abgelaufen.' });
   }
   const project = getProject.get(vr.project_id);
-  const check = policyCheck(project, req.user.id, [vr.policy_id]);
+  const check = await policyCheckLive(project, req.user.id, [vr.policy_id]);
   if (!check.ok) return res.status(403).json({ error: 'Policy noch nicht erfüllt.', missing: check.missing });
   updateVerifyRequestStatus.run('verified', vr.id);
   res.json({ ok: true });

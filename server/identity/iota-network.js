@@ -28,6 +28,12 @@ export function mapIdentityNetwork(identityNetwork) {
   return network;
 }
 
+/** Liegt die did:iota auf dem Mainnet? Ohne Netzangabe (did:iota:0x…) gilt Mainnet. */
+export function isMainnetIotaDid(did) {
+  const parts = String(did).split(':');
+  return parts.length === 3 || ['iota', 'mainnet', '6364aad5'].includes(parts[2].toLowerCase());
+}
+
 export function assertNetworkMatch(userNetwork, didNetwork) {
   if (userNetwork !== didNetwork) {
     throw new Error(`DID gehört zu „${didNetwork}“, dein Wallet steht auf „${userNetwork}“.`);

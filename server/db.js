@@ -410,6 +410,12 @@ const MIGRATIONS = [
   ALTER TABLE age_checks ADD COLUMN confirmed_at INTEGER;
   CREATE UNIQUE INDEX IF NOT EXISTS idx_age_checks_return ON age_checks(return_hash);
   `,
+  // v21: Nachprüfung auf Sperrung bei did:iota-Ausstellern. status_ref = Schlüssel-ID und
+  // Sperrlisten-Eintrag (JSON, keine Inhalte), status_checked_at = letzte erfolgreiche Prüfung.
+  `
+  ALTER TABLE entitlements ADD COLUMN status_ref TEXT;
+  ALTER TABLE entitlements ADD COLUMN status_checked_at INTEGER;
+  `,
 ];
 
 function migrate() {
@@ -581,11 +587,18 @@ export const deleteVaultCredential = db.prepare('DELETE FROM credentials_vault W
 
 // --- Identity: Entitlements ---
 export const upsertEntitlement = db.prepare(`
-  INSERT INTO entitlements (user_id, project_id, policy_id, issuer_did, proof_hash, verified_at, expires_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO entitlements (user_id, project_id, policy_id, issuer_did, proof_hash, verified_at, expires_at,
+    status_ref, status_checked_at)
+  VALUES (@userId, @projectId, @policyId, @issuerDid, @proofHash, @verifiedAt, @expiresAt, @statusRef, @verifiedAt)
   ON CONFLICT(user_id, project_id, policy_id) DO UPDATE SET
     issuer_did = excluded.issuer_did, proof_hash = excluded.proof_hash,
-    verified_at = excluded.verified_at, expires_at = excluded.expires_at`);
+    verified_at = excluded.verified_at, expires_at = excluded.expires_at,
+    status_ref = excluded.status_ref, status_checked_at = excluded.status_checked_at`);
+// proof_hash: ein inzwischen neu vorgelegter Nachweis bleibt unberührt.
+export const markEntitlementChecked = db.prepare(
+  'UPDATE entitlements SET status_checked_at = ? WHERE user_id = ? AND project_id = ? AND policy_id = ? AND proof_hash = ?');
+export const deleteEntitlement = db.prepare(
+  'DELETE FROM entitlements WHERE user_id = ? AND project_id = ? AND policy_id = ? AND proof_hash = ?');
 export const getEntitlement = db.prepare(
   'SELECT * FROM entitlements WHERE user_id = ? AND project_id = ? AND policy_id = ?');
 export const listEntitlements = db.prepare(
