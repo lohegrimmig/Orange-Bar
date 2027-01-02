@@ -265,7 +265,7 @@
           <h2 data-i18n="id.verifyTitle">Verifizierung</h2>
           <div id="verify-banner" class="pay-banner hidden"></div>
           <div id="verify-need" class="hidden">
-            <p class="small" data-i18n="id.needCred">Für diese Anfrage brauchst du einen passenden Nachweis. Du hast noch keinen im Vault.</p>
+            <p class="small" data-i18n="id.needCredAge">Du brauchst einen Altersnachweis für dieses Spiel — den kannst du hier als Demo anlegen.</p>
             <p class="warn small" data-i18n="id.demoWarn">⚠️ (Demo – in Entwicklung) Echte Alters-/eID-Aussteller sind noch nicht verfügbar. Dieser Nachweis basiert auf deiner eigenen Angabe und gilt nicht auf Mainnet-Projekten.</p>
             <div class="field">
               <label for="verify-birthdate" data-i18n="id.birthdate">Geburtsdatum</label>
@@ -273,8 +273,13 @@
             </div>
             <button id="btn-verify-issue" class="secondary" data-i18n="id.getDemo">(Demo) Alters-Nachweis erstellen</button>
           </div>
+          <div id="verify-need-cred" class="hidden">
+            <p class="small" id="verify-need-cred-text"></p>
+            <p class="muted small" data-i18n="id.needCredHint">Hol dir den Nachweis unter Einstellungen → Identity (Empfang von Aussteller) oder lege ihn dort an, und komme dann zurück.</p>
+            <button type="button" id="btn-verify-goto-identity" class="secondary" data-i18n="id.openIdentity">Zu Nachweisen (Einstellungen)</button>
+          </div>
           <div id="verify-have" class="hidden">
-            <p class="small" data-i18n="id.haveCred">Nachweis gefunden. Bestätige mit deinem Passkey, um ihn vorzulegen.</p>
+            <p class="small" id="verify-have-text" data-i18n="id.haveCred">Nachweis gefunden. Bestätige mit deinem Passkey, um ihn vorzulegen.</p>
             <button id="btn-verify-present" class="primary big">
               <span class="face-ico">☻</span> <span data-i18n="id.present">Mit Passkey vorlegen &amp; bestätigen</span>
             </button>
@@ -377,15 +382,70 @@
 
         <!-- Identity: Credential Vault (Phase 1–2, siehe docs/IDENTITY_ARCHITECTURE.md) -->
         <div class="card glass">
-          <h2 data-i18n="id.title">Identity <span class="badge">Demo</span></h2>
-          <p class="muted small" data-i18n="id.intro">Nachweise (z. B. Altersbestätigung) für Barkeeper-Projekte mit Altersbeschränkung. Dein Geburtsdatum wird nicht gespeichert — nur das Ergebnis ("über 18: ja").</p>
-          <p class="warn small" data-i18n="id.demoWarn2">⚠️ (Demo – in Entwicklung) Echte eID-/KYC-Aussteller und On-Chain-Identitäten sind noch nicht veröffentlicht und werden ergänzt, sobald verfügbar. Bis dahin gilt nur dieser selbst ausgestellte Demo-Nachweis, der auf Mainnet-Projekten nicht akzeptiert wird.</p>
-          <div id="id-list" class="cred-list"></div>
-          <div class="field">
-            <label for="id-birthdate" data-i18n="id.birthdate">Geburtsdatum</label>
-            <input id="id-birthdate" type="date" />
-          </div>
-          <button id="btn-id-issue" class="secondary" data-i18n="id.getDemo">(Demo) Alters-Nachweis erstellen</button>
+          <h2 data-i18n="id.title">Identity <span class="badge">Beta</span></h2>
+          <p class="muted small" data-i18n="id.intro">Hier liegen deine digitalen Nachweise — z. B. für Spiele mit Altersgrenze oder von externen Ausstellern.</p>
+
+          <section class="id-games-block" aria-labelledby="id-games-heading">
+            <h3 id="id-games-heading" class="settings-section" data-i18n="id.gamesHeading">Für Spiele</h3>
+            <p class="muted small" data-i18n="id.gamesIntro">Wenn ein Spiel eine Verifizierung anfordert, legst du den passenden Nachweis vor — mit Passkey-Bestätigung.</p>
+            <h4 class="small strong" data-i18n="id.credsHeading">Meine Nachweise</h4>
+            <div id="id-list" class="cred-list"></div>
+            <p class="warn small" data-i18n="id.demoWarnGames">Demo-Altersnachweis: nur Selbstauskunft, nicht für Mainnet-Projekte. Echte eID-Aussteller kommen später.</p>
+            <div class="field">
+              <label for="id-birthdate" data-i18n="id.birthdate">Geburtsdatum</label>
+              <input id="id-birthdate" type="date" />
+            </div>
+            <button id="btn-id-issue" class="secondary" data-i18n="id.getDemo">(Demo) Alters-Nachweis erstellen</button>
+          </section>
+
+          <details class="id-advanced-details" id="id-advanced-details">
+            <summary data-i18n="id.advancedSummary">Erweitert: externe Nachweise &amp; IOTA-DID</summary>
+            <p class="muted small" data-i18n="id.advancedIntro">Für Entwickler und Tests mit walt.id oder eine On-Chain-Identität auf IOTA. Normale Spieler brauchen das meist nicht.</p>
+            <section id="id-iota-panel" class="id-iota-panel glass-inset" aria-labelledby="id-iota-heading">
+              <h3 id="id-iota-heading" class="settings-section" data-i18n="id.iotaHeading">Meine IOTA-Identität</h3>
+              <dl class="id-meta small" id="id-iota-meta"></dl>
+              <div class="row gap">
+                <button type="button" id="btn-id-copy-did" class="secondary small hidden" data-i18n="id.copyDid">DID kopieren</button>
+                <button type="button" id="btn-id-resolve" class="secondary small hidden" data-i18n="id.showDoc">DID-Dokument anzeigen</button>
+                <button type="button" id="btn-id-create-iota" class="secondary small" data-i18n="id.createIota">IOTA-DID erstellen</button>
+              </div>
+              <pre id="id-iota-doc" class="wrap small hidden" aria-live="polite"></pre>
+            </section>
+            <section id="id-oid4-panel" class="id-iota-panel glass-inset hidden">
+              <h3 class="settings-section" data-i18n="id.oid4Heading">Nachweis von Aussteller empfangen</h3>
+              <p class="muted small" data-i18n="id.oid4Intro">Angebot einfügen (Link oder Text vom Aussteller). Signatur erfolgt auf deinem Gerät — der Server sieht deinen Schlüssel nicht.</p>
+              <p id="id-oid4-dev-hint" class="muted small hidden" data-i18n="id.waltidDevHint">„Test-Angebot“ nur für lokale walt.id-Installationen (Entwicklung).</p>
+              <div class="field">
+                <label for="id-oid4-offer" data-i18n="id.oid4Offer">Angebot vom Aussteller</label>
+                <textarea id="id-oid4-offer" rows="3" spellcheck="false" data-i18n-ph="id.oid4OfferPh" placeholder="Link oder Text vom Aussteller"></textarea>
+              </div>
+              <div class="field hidden" id="id-oid4-tx-wrap">
+                <label for="id-oid4-tx" data-i18n="id.oid4Tx">Zugangscode (falls verlangt)</label>
+                <input id="id-oid4-tx" type="text" autocomplete="off" />
+              </div>
+              <div class="row gap">
+                <button type="button" id="btn-id-oid4-receive" class="secondary small" data-i18n="id.oid4Receive">Empfangen</button>
+                <button type="button" id="btn-id-oid4-dev-offer" class="ghost small hidden" data-i18n="id.oid4DevOffer">Test-Angebot erstellen</button>
+              </div>
+            </section>
+            <section id="id-oid4vp-panel" class="id-iota-panel glass-inset hidden">
+              <h3 class="settings-section" data-i18n="id.oid4vpHeading">Nachweis an Prüfstelle senden</h3>
+              <p class="muted small" data-i18n="id.oid4vpIntro">Prüfanfrage einfügen (z. B. vom Verifizierer). Du wählst einen Nachweis aus deiner Liste und bestätigst mit Passkey.</p>
+              <p id="id-oid4vp-dev-hint" class="muted small hidden" data-i18n="id.waltidDevHint">„Test-Anfrage“ nur für lokale walt.id-Installationen (Entwicklung).</p>
+              <div class="field">
+                <label for="id-oid4vp-request" data-i18n="id.oid4vpRequest">Prüfanfrage</label>
+                <textarea id="id-oid4vp-request" rows="3" spellcheck="false" data-i18n-ph="id.oid4vpRequestPh" placeholder="Link zur Prüfanfrage"></textarea>
+              </div>
+              <div class="field">
+                <label for="id-oid4vp-cred" data-i18n="id.oid4vpCred">Nachweis aus deiner Liste</label>
+                <select id="id-oid4vp-cred" class="small"></select>
+              </div>
+              <div class="row gap">
+                <button type="button" id="btn-id-oid4vp-present" class="secondary small" data-i18n="id.oid4vpPresent">Senden</button>
+                <button type="button" id="btn-id-oid4vp-dev-session" class="ghost small hidden" data-i18n="id.oid4vpDevSession">Test-Anfrage erstellen</button>
+              </div>
+            </section>
+          </details>
           <p id="id-msg" class="msg" role="status"></p>
         </div>
 

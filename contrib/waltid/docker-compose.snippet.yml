@@ -1,0 +1,12 @@
+# Referenz-Snippet — Ports an euer walt.id-Compose anpassen.
+# Vollständiges Stack-Setup: https://github.com/walt-id/waltid-identity (Community Stack / docker-compose)
+#
+# Orange-Bar (.env):
+#   ORANGE_WALTID_ISSUER_URL=http://127.0.0.1:7002
+#   ORANGE_WALTID_VERIFIER_URL=http://127.0.0.1:7003
+
+services:
+  placeholder:
+    image: alpine:3.20
+    command: ["sh", "-c", "echo walt.id Stack bitte laut waltid-identity README starten; sleep infinity"]
+    profiles: ["docs-only"]

@@ -36,7 +36,13 @@ export function policyRequirement(policyId) {
     age16: { credentialType: 'AgeCredential', claim: 'ageOver16' },
     age18: { credentialType: 'AgeCredential', claim: 'ageOver18' },
   };
-  return map[policyId] || null;
+  if (map[policyId]) return map[policyId];
+  if (typeof policyId === 'string' && policyId.startsWith('cred:')) {
+    const credentialType = policyId.slice(5);
+    if (!credentialType) return null;
+    return { credentialType, claim: null, mode: 'type-only' };
+  }
+  return null;
 }
 
 /**
@@ -68,8 +74,10 @@ export function evaluateAndGrant({ project, userId, policyId, vcPayload, jwt }) 
     };
   }
 
-  if (vcPayload.vc.credentialSubject?.[req.claim] !== true) {
-    return { ok: false, code: 'predicate-failed', error: 'Der Nachweis erfüllt die Anforderung nicht.' };
+  if (req.mode !== 'type-only') {
+    if (vcPayload.vc.credentialSubject?.[req.claim] !== true) {
+      return { ok: false, code: 'predicate-failed', error: 'Der Nachweis erfüllt die Anforderung nicht.' };
+    }
   }
 
   const expiresAt = Math.min(vcPayload.exp || Infinity, nowSec() + ENTITLEMENT_MAX_TTL);

@@ -95,4 +95,17 @@ export const config = {
   })(),
   barkeeperAllowlist: (process.env.ORANGE_BARKEEPER_ALLOWLIST || '')
     .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+
+  // IOTA Identity (did:iota) — standardmäßig aktiv; Mainnet-DID-Schreiboperationen extra absichern.
+  identityIotaEnabled: process.env.ORANGE_IDENTITY_IOTA !== '0',
+  identityAllowMainnetWrite: process.env.ORANGE_IDENTITY_ALLOW_MAINNET === '1',
+
+  // walt.id Community Stack (Issuer2 / Verifier2) — leer = nicht angebunden.
+  waltidIssuerBaseUrl: (process.env.ORANGE_WALTID_ISSUER_URL || '').replace(/\/+$/, ''),
+  waltidVerifierBaseUrl: (process.env.ORANGE_WALTID_VERIFIER_URL || '').replace(/\/+$/, ''),
+  // Test-Offers über Issuer2-Management-API (nur mit ORANGE_WALTID_DEV=1 oder localhost).
+  waltidDevOffers: ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.ORANGE_WALTID_DEV || '').trim().toLowerCase(),
+  ),
+  waltidDefaultProfile: (process.env.ORANGE_WALTID_PROFILE || 'openBadgeCredential').trim(),
 };

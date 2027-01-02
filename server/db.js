@@ -356,6 +356,20 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS idx_pay_project ON pay_requests(project_id, status);
   `,
+  // v17: On-Chain did:iota je Nutzer und Netzwerk (eine aktive Identität pro Netz).
+  `
+  CREATE TABLE IF NOT EXISTS user_iota_dids (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    network     TEXT NOT NULL,
+    did         TEXT NOT NULL,
+    object_id   TEXT,
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending | active | deactivated
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, network)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_user_iota_dids_did ON user_iota_dids(did);
+  `,
 ];
 
 function migrate() {
@@ -560,6 +574,17 @@ export const insertInstanceIssuer = db.prepare(
 // --- Identity: Projekt-Policy ---
 export const setProjectAgePolicy = db.prepare(
   'UPDATE projects SET age_policy = ? WHERE id = ? AND barkeeper_id = ?');
+
+// --- IOTA on-chain DIDs ---
+export const upsertUserIotaDid = db.prepare(`
+  INSERT INTO user_iota_dids (user_id, network, did, object_id, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(user_id, network) DO UPDATE SET
+    did = excluded.did, object_id = excluded.object_id,
+    status = excluded.status, updated_at = excluded.updated_at`);
+export const getUserIotaDid = db.prepare(
+  'SELECT * FROM user_iota_dids WHERE user_id = ? AND network = ?');
+export const getUserIotaDidByDid = db.prepare('SELECT * FROM user_iota_dids WHERE did = ?');
 
 // --- Agent-Tokens (KI, Propose-only) ---
 export const insertAgentToken = db.prepare(`

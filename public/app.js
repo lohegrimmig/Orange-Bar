@@ -14,6 +14,7 @@ import {
 import { encodePrivateKey, decodePrivateKey } from '/wallet-key.js';
 import { obUrl } from '/ob-path.js';
 import { createAppConnect } from '/app-connect.js';
+import { signOid4vciProofJwt, signOid4vpJwt } from '/identity-oid4.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -4223,10 +4224,45 @@ async function confirmAppLogin(fromAuto) {
 // serverseitig auf Mainnet-Projekten abgelehnt.
 
 // ---------- Einstellungen: eigener Vault ----------
+let lastIotaDid = null;
+
+function renderIotaIdentityPanel(me, iotaMe) {
+  const meta = $('#id-iota-meta');
+  const btnCreate = $('#btn-id-create-iota');
+  const btnCopy = $('#btn-id-copy-did');
+  const btnResolve = $('#btn-id-resolve');
+  if (!meta) return;
+  lastIotaDid = iotaMe?.did || me.iotaDid || null;
+  const network = iotaMe?.network || state.network || 'testnet';
+  const rows = [
+    [t('id.network'), network],
+    [t('id.didKey'), me.did || '—'],
+    [t('id.didIota'), lastIotaDid || '—'],
+    [t('id.status'), iotaMe?.status || me.iotaDidStatus || (lastIotaDid ? 'active' : '—')],
+  ];
+  meta.innerHTML = rows.map(([k, v]) => `<dt>${escHtml(k)}</dt><dd class="wrap">${escHtml(String(v))}</dd>`).join('');
+  const hasIota = !!lastIotaDid;
+  show(btnCopy, hasIota);
+  show(btnResolve, hasIota);
+  show(btnCreate, !hasIota);
+  if (btnCreate) {
+    btnCreate.disabled = needsCustodyMigration() || (!usesSelfCustodySigning() && !state.custodialMode);
+    btnCreate.title = btnCreate.disabled ? t('id.iotaNeedSc') : '';
+  }
+  const docEl = $('#id-iota-doc');
+  if (docEl && docEl.classList.contains('hidden')) docEl.textContent = '';
+}
+
 async function loadIdentity() {
   const box = $('#id-list');
   try {
-    const me = await api('/api/identity/me');
+    const [me, iotaMe] = await Promise.all([
+      api('/api/identity/me'),
+      api('/api/identity/iota/me').catch(() => null),
+    ]);
+    renderIotaIdentityPanel(me, iotaMe);
+    void refreshOid4vciUi();
+    void refreshOid4vpUi(me.credentials);
     box.innerHTML = '';
     if (!me.credentials.length) {
       box.innerHTML = `<p class="muted small">${t('id.none')}</p>`;
@@ -4242,7 +4278,8 @@ async function loadIdentity() {
           <div class="muted small"></div>
         </div>
         <button class="cred-del ghost small" title="${t('cred.remove')}">✕</button>`;
-      div.querySelector('.cred-label').textContent = c.type + (c.demo ? ` (${t('id.demoBadge')})` : '');
+      const src = c.format === 'oid4vci-jwt-vc' ? ` · ${t('id.oid4Badge')}` : '';
+      div.querySelector('.cred-label').textContent = c.type + (c.demo ? ` (${t('id.demoBadge')})` : '') + src;
       div.querySelector('.muted').textContent = `${c.issuerDid.slice(0, 24)}… · ${t('id.until')} ${exp}`;
       div.querySelector('.cred-del').addEventListener('click', async () => {
         try { await api(`/api/identity/credentials/${encodeURIComponent(c.id)}`, undefined, 'DELETE'); loadIdentity(); }
@@ -4252,6 +4289,237 @@ async function loadIdentity() {
     }
   } catch (err) {
     box.innerHTML = `<p class="warn small">${escHtml(err.message)}</p>`;
+  }
+}
+
+let oid4vciStatus = null;
+
+async function refreshOid4vciUi() {
+  const panel = $('#id-oid4-panel');
+  const details = $('#id-advanced-details');
+  try {
+    oid4vciStatus = await api('/api/identity/oid4vci/status');
+    const on = !!oid4vciStatus?.configured;
+    show(panel, on);
+    show($('#btn-id-oid4-dev-offer'), !!oid4vciStatus?.devOffers);
+    show($('#id-oid4-dev-hint'), !!oid4vciStatus?.devOffers);
+    if (on && details) details.open = true;
+  } catch {
+    show(panel, false);
+    show($('#id-oid4-dev-hint'), false);
+  }
+}
+
+let oid4vpStatus = null;
+
+async function refreshOid4vpUi(vaultCredentials = []) {
+  const panel = $('#id-oid4vp-panel');
+  const sel = $('#id-oid4vp-cred');
+  try {
+    oid4vpStatus = await api('/api/identity/oid4vp/status');
+    const on = !!oid4vpStatus?.configured;
+    show(panel, on);
+    show($('#btn-id-oid4vp-dev-session'), !!oid4vpStatus?.devSessions);
+    show($('#id-oid4vp-dev-hint'), !!oid4vpStatus?.devSessions);
+    if (on) {
+      const det = $('#id-advanced-details');
+      if (det) det.open = true;
+    }
+    if (sel) {
+      const presentable = vaultCredentials.filter((c) => ['oid4vci-jwt-vc', 'jwt-vc'].includes(c.format));
+      sel.innerHTML = presentable.length
+        ? presentable.map((c) => `<option value="${c.id}">${escHtml(c.type)} (${escHtml(c.id.slice(0, 8))}…)</option>`).join('')
+        : `<option value="">${t('id.oid4vpNoCred')}</option>`;
+    }
+  } catch {
+    show(panel, false);
+  }
+}
+
+async function presentOid4vpCredential(msgEl) {
+  setMsg(msgEl, '');
+  const input = $('#id-oid4vp-request')?.value?.trim();
+  if (!input) return setMsg(msgEl, t('id.oid4vpNeedRequest'));
+  const credentialId = $('#id-oid4vp-cred')?.value;
+  if (!credentialId) return setMsg(msgEl, t('id.oid4vpNoCred'));
+  if (!usesSelfCustodySigning()) return setMsg(msgEl, t('id.oid4NeedSc'));
+  try {
+    setMsg(msgEl, t('id.checking'), true);
+    const parsed = await api('/api/identity/oid4vp/parse', { input });
+    const match = parsed.matches?.find((m) => m.id === credentialId) || parsed.matches?.[0];
+    if (!match) throw new Error(t('id.oid4vpNoMatch'));
+    const dcqlMatchId = match.dcqlId || 'cred1';
+    setMsg(msgEl, t('pay.check'), true);
+    const { challengeId, options } = await api('/api/identity/oid4vp/present/options', {
+      input, credentialId: match.id, dcqlMatchId,
+    });
+    const response = await getPasskeyAssertion(options);
+    const pack = await api('/api/identity/oid4vp/present/confirm', { challengeId, response });
+    const me = await api('/api/identity/me');
+    if (!me.did) throw new Error(t('id.oid4NoDid'));
+    const { keys } = await api('/api/wallet/custody');
+    const out = await getPrfOutput(keys.map((k) => k.credential_id));
+    if (!out) throw new Error(t('sc.noprf'));
+    const row = keys.find((k) => k.credential_id === out.credentialId);
+    if (!row) throw new Error(t('sc.nokey'));
+    const seed = await unwrapSeed(row.wrapped, out.prf);
+    const vpJwt = await signOid4vpJwt({
+      holderDid: me.did,
+      audience: pack.audience,
+      nonce: pack.nonce,
+      verifiableCredentials: [pack.vcJwt],
+      secretSeed: seed,
+    });
+    seed.fill(0);
+    const vpToken = { [pack.dcqlMatchId]: [vpJwt] };
+    const sub = await api('/api/identity/oid4vp/submit', {
+      responseUri: pack.target.responseUri,
+      vpToken,
+      state: pack.target.state,
+      sessionId: pack.target.sessionId,
+      ...(verifyRequestId ? { linkVerifyRequestId: verifyRequestId, credentialId: match.id } : {}),
+    });
+    if (sub.entitlement && verifyRequestId) notifyVerifyGame('verified');
+    let doneMsg = t('id.oid4vpSent');
+    if (sub.verifierSucceeded) doneMsg = t('id.oid4vpAccepted');
+    else if (sub.session?.status) doneMsg = `${t('id.oid4vpSentMaybe')} (${sub.session.status})`;
+    setMsg(msgEl, `✅ ${doneMsg}`, true);
+    toast(sub.verifierSucceeded ? t('id.oid4vpAccepted') : t('id.oid4vpSent'));
+  } catch (err) {
+    setMsg(msgEl, err.message);
+  }
+}
+
+async function createOid4vpDevSession() {
+  const msgEl = $('#id-msg');
+  setMsg(msgEl, '');
+  try {
+    const r = await api('/api/identity/oid4vp/dev/session', {});
+    const ta = $('#id-oid4vp-request');
+    if (ta && r.authorizationRequestUrl) ta.value = r.authorizationRequestUrl;
+    setMsg(msgEl, t('id.oid4vpDevReady'), true);
+    show($('#id-oid4vp-panel'), true);
+  } catch (err) {
+    setMsg(msgEl, err.message);
+  }
+}
+
+async function receiveOid4vciCredential(msgEl) {
+  setMsg(msgEl, '');
+  const input = $('#id-oid4-offer')?.value?.trim();
+  if (!input) return setMsg(msgEl, t('id.oid4NeedOffer'));
+  const txCode = $('#id-oid4-tx')?.value?.trim() || undefined;
+  if (!usesSelfCustodySigning()) return setMsg(msgEl, t('id.oid4NeedSc'));
+  try {
+    setMsg(msgEl, t('id.checking'), true);
+    const parsed = await api('/api/identity/oid4vci/parse', { input, txCode });
+    show($('#id-oid4-tx-wrap'), !!parsed.txCodeRequired);
+    const { token, credentialIssuer, configurationIds } = await api('/api/identity/oid4vci/token', { input, txCode });
+    const accessToken = token.access_token;
+    if (!accessToken) throw new Error('Kein access_token von walt.id.');
+    let cNonce = token.c_nonce;
+    if (!cNonce) {
+      const n = await api('/api/identity/oid4vci/nonce', { credentialIssuer, accessToken });
+      cNonce = n.c_nonce;
+    }
+    const me = await api('/api/identity/me');
+    if (!me.did) throw new Error(t('id.oid4NoDid'));
+    setMsg(msgEl, t('pay.check'), true);
+    const { keys } = await api('/api/wallet/custody');
+    const out = await getPrfOutput(keys.map((k) => k.credential_id));
+    if (!out) throw new Error(t('sc.noprf'));
+    const row = keys.find((k) => k.credential_id === out.credentialId);
+    if (!row) throw new Error(t('sc.nokey'));
+    const seed = await unwrapSeed(row.wrapped, out.prf);
+    const configurationId = configurationIds[0];
+    const proofJwt = await signOid4vciProofJwt({
+      holderDid: me.did,
+      audience: credentialIssuer,
+      nonce: cNonce,
+      secretSeed: seed,
+    });
+    seed.fill(0);
+    const { credentials } = await api('/api/identity/oid4vci/credential', {
+      credentialIssuer, accessToken, configurationId, proofJwt,
+    });
+    const stored = [];
+    for (const jwt of credentials) {
+      const r = await api('/api/identity/oid4vci/store', { jwt });
+      stored.push(r.credential);
+    }
+    setMsg(msgEl, `✅ ${t('id.oid4Received')} (${stored.length})`, true);
+    toast(t('id.oid4Received'));
+    $('#id-oid4-offer').value = '';
+    loadIdentity();
+  } catch (err) {
+    if (err.code === 'tx-code-required') show($('#id-oid4-tx-wrap'), true);
+    setMsg(msgEl, err.message);
+  }
+}
+
+async function createOid4vciDevOffer() {
+  const msgEl = $('#id-msg');
+  setMsg(msgEl, '');
+  try {
+    const r = await api('/api/identity/oid4vci/dev/offer', {});
+    const text = r.offerUri || JSON.stringify(r.offer, null, 2);
+    const ta = $('#id-oid4-offer');
+    if (ta) ta.value = text;
+    setMsg(msgEl, t('id.oid4DevReady'), true);
+    show($('#id-oid4-panel'), true);
+  } catch (err) {
+    setMsg(msgEl, err.message);
+  }
+}
+
+async function createIotaDid(msgEl) {
+  setMsg(msgEl, '');
+  if (needsCustodyMigration()) return setMsg(msgEl, t('sc.migrate'));
+  if (!usesSelfCustodySigning()) return setMsg(msgEl, t('id.iotaNeedSc'));
+  try {
+    setMsg(msgEl, t('sc.building'), true);
+    const { txBytesB64 } = await api('/api/identity/iota/create/prepare', {});
+    const { keys } = await api('/api/wallet/custody');
+    setMsg(msgEl, t('pay.check'), true);
+    const out = await getPrfOutput(keys.map((k) => k.credential_id));
+    if (!out) throw new Error(t('sc.noprf'));
+    const row = keys.find((k) => k.credential_id === out.credentialId);
+    if (!row) throw new Error(t('sc.nokey'));
+    const seed = await unwrapSeed(row.wrapped, out.prf);
+    const signatureB64 = await signIotaTransactionBytes(b64ToU8(txBytesB64), seed);
+    seed.fill(0);
+    setMsg(msgEl, t('sc.submitting'), true);
+    const result = await api('/api/identity/iota/create/submit', { txBytesB64, signatureB64 });
+    setMsg(msgEl, `✅ ${t('id.iotaCreated')}: ${short(result.did)}`, true);
+    toast(t('id.iotaCreated'));
+    buzz(20);
+    loadIdentity();
+  } catch (err) {
+    if (err.code === 'insufficient-gas' || /GasIssue|genug|enough coins/i.test(err.message || '')) {
+      setMsg(msgEl, t('id.iotaGas'));
+    } else {
+      setMsg(msgEl, err.message);
+    }
+  }
+}
+
+async function toggleIotaDidDocument() {
+  const pre = $('#id-iota-doc');
+  const btn = $('#btn-id-resolve');
+  if (!pre || !lastIotaDid) return;
+  if (!pre.classList.contains('hidden')) {
+    show(pre, false);
+    if (btn) btn.textContent = t('id.showDoc');
+    return;
+  }
+  try {
+    pre.textContent = t('id.checking');
+    show(pre, true);
+    const res = await api(`/api/identity/iota/resolve?did=${encodeURIComponent(lastIotaDid)}`);
+    pre.textContent = JSON.stringify(res.document, null, 2);
+    if (btn) btn.textContent = t('id.hideDoc');
+  } catch (err) {
+    pre.textContent = err.message;
   }
 }
 
@@ -4268,6 +4536,43 @@ async function issueDemoCredential(birthdateInputId, msgEl, onDone) {
   } catch (err) {
     setMsg(msgEl, err.message);
   }
+}
+
+/** Welcher Vault-Typ zu einer Verify-Policy passt (age18 → AgeCredential, cred:X → X). */
+function credentialTypeForVerifyPolicy(policyId) {
+  if (policyId === 'age16' || policyId === 'age18') return 'AgeCredential';
+  if (typeof policyId === 'string' && policyId.startsWith('cred:')) return policyId.slice(5);
+  return null;
+}
+
+function isAgeVerifyPolicy(policyId) {
+  return policyId === 'age16' || policyId === 'age18';
+}
+
+/** Anzeigename für Credential-Typen (OpenBadgeCredential → Open Badge). */
+function humanCredentialTypeName(type) {
+  if (!type || typeof type !== 'string') return String(type ?? '');
+  const core = type.replace(/Credential$/i, '').trim() || type;
+  return core.replace(/([a-z\d])([A-Z])/g, '$1 $2');
+}
+
+/** Lesbare Policy für Verify-Banner & Meldungen (statt age18 / cred:Foo). */
+function formatVerifyPolicyLabel(policyId) {
+  if (!policyId) return '—';
+  if (policyId === 'age18') return t('id.policyAge18');
+  if (policyId === 'age16') return t('id.policyAge16');
+  if (typeof policyId === 'string' && policyId.startsWith('cred:')) {
+    const typ = policyId.slice(5);
+    return t('id.policyCred').replace('{type}', humanCredentialTypeName(typ));
+  }
+  return t('id.policyOther').replace('{policy}', String(policyId));
+}
+
+function openIdentityInSettings() {
+  goto('settings');
+  const det = $('#id-advanced-details');
+  if (det) det.open = true;
+  void loadIdentity();
 }
 
 // ---------- Deep-Link-Ziel: ?verify=<id>[&return=<url>] ----------
@@ -4296,8 +4601,9 @@ async function maybeHandleVerifyRequest() {
 
     const banner = $('#verify-banner');
     banner.innerHTML = `🎮 <strong>${t('id.requestFrom')}</strong> · <code></code><br />
-      <span class="muted small">${t('id.policyLabel')}: <strong>${vr.policy}</strong></span>`;
+      <span class="muted small">${t('id.policyLabel')}: <strong class="verify-policy-label"></strong></span>`;
     banner.querySelector('code').textContent = vr.origin;
+    banner.querySelector('.verify-policy-label').textContent = formatVerifyPolicyLabel(vr.policy);
     show(banner, true);
 
     await refreshVerifyPane();
@@ -4307,16 +4613,29 @@ async function maybeHandleVerifyRequest() {
 async function refreshVerifyPane() {
   const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}`);
   const me = await api('/api/identity/me');
-  const req = { age16: 'AgeCredential', age18: 'AgeCredential' }[verifyPolicyId];
-  const match = me.credentials.find((c) => c.type === req);
+  const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
+  const match = credType ? me.credentials.find((c) => c.type === credType) : null;
+  const isAge = isAgeVerifyPolicy(verifyPolicyId);
+  const isCredPolicy = typeof verifyPolicyId === 'string' && verifyPolicyId.startsWith('cred:');
 
   if (status.ok) {
     setMsg($('#verify-msg'), '✅ ' + t('id.alreadyVerified'), true);
     await shareVerification();
     return;
   }
-  show($('#verify-need'), !match);
+  show($('#verify-need'), isAge && !match);
+  show($('#verify-need-cred'), !isAge && !match);
   show($('#verify-have'), !!match);
+  const needCredText = $('#verify-need-cred-text');
+  if (needCredText && !isAge && !match) {
+    needCredText.textContent = credType
+      ? t('id.needCredType').replace('{type}', humanCredentialTypeName(credType))
+      : t('id.needCredUnknown').replace('{policy}', formatVerifyPolicyLabel(verifyPolicyId));
+  }
+  const haveText = $('#verify-have-text');
+  if (haveText && match) {
+    haveText.textContent = isCredPolicy ? t('id.haveCredExternal') : t('id.haveCred');
+  }
 }
 
 async function shareVerification() {
@@ -4331,9 +4650,14 @@ async function presentVerification() {
   setMsg(msgEl, '');
   try {
     const me = await api('/api/identity/me');
-    const req = { age16: 'AgeCredential', age18: 'AgeCredential' }[verifyPolicyId];
-    const cred = me.credentials.find((c) => c.type === req);
-    if (!cred) return setMsg(msgEl, t('id.needCred'));
+    const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
+    const cred = credType ? me.credentials.find((c) => c.type === credType) : null;
+    if (!cred) {
+      const miss = isAgeVerifyPolicy(verifyPolicyId)
+        ? t('id.needCredAge')
+        : t('id.needCredType').replace('{type}', humanCredentialTypeName(credType) || verifyPolicyId);
+      return setMsg(msgEl, miss);
+    }
 
     const { challengeId, options } = await api('/api/identity/present/options', {
       credentialId: cred.id, verifyRequestId, projectId: verifyProjectId, policyId: verifyPolicyId,
@@ -4678,6 +5002,21 @@ async function init() {
   $('#btn-add-passkey').addEventListener('click', addPasskey);
   $('#btn-id-issue').addEventListener('click', () =>
     issueDemoCredential('#id-birthdate', $('#id-msg'), loadIdentity));
+  $('#btn-id-create-iota')?.addEventListener('click', () => createIotaDid($('#id-msg')));
+  $('#btn-id-oid4-receive')?.addEventListener('click', () => receiveOid4vciCredential($('#id-msg')));
+  $('#btn-id-oid4-dev-offer')?.addEventListener('click', () => createOid4vciDevOffer());
+  $('#btn-id-oid4vp-present')?.addEventListener('click', () => presentOid4vpCredential($('#id-msg')));
+  $('#btn-id-oid4vp-dev-session')?.addEventListener('click', () => createOid4vpDevSession());
+  $('#btn-id-resolve')?.addEventListener('click', () => toggleIotaDidDocument());
+  $('#btn-id-copy-did')?.addEventListener('click', async () => {
+    if (!lastIotaDid) return;
+    try {
+      await navigator.clipboard.writeText(lastIotaDid);
+      toast(t('copied') || t('key.copied'));
+    } catch {
+      setMsg($('#id-msg'), t('copyFailed'));
+    }
+  });
   $('#btn-new-agent').addEventListener('click', () => {
     show($('#ag-once'), false);
     show($('#ag-form'), $('#ag-form').classList.contains('hidden'));
@@ -4703,6 +5042,7 @@ async function init() {
   $('#btn-verify-issue').addEventListener('click', () =>
     issueDemoCredential('#verify-birthdate', $('#verify-msg'), refreshVerifyPane));
   $('#btn-verify-present').addEventListener('click', presentVerification);
+  $('#btn-verify-goto-identity')?.addEventListener('click', () => { buzz(); openIdentityInSettings(); });
   $('#btn-verify-reject').addEventListener('click', rejectVerifyRequest);
   $('#push-toggle').addEventListener('change', onPushToggle);
   $('#sc-toggle').addEventListener('change', onSelfCustodyToggle);

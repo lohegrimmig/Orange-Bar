@@ -404,6 +404,16 @@ textarea:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3
 
 /* ---------- Passkeys / Geräte ---------- */
 .cred-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.id-iota-panel { margin: 12px 0; padding: 12px; border-radius: var(--radius); }
+.id-games-block { margin-top: 8px; }
+.id-games-block .strong { font-weight: 600; margin: 12px 0 6px; }
+.id-advanced-details { margin-top: 16px; padding: 12px; border-radius: var(--radius); background: rgba(0, 0, 0, 0.12); }
+.id-advanced-details summary { cursor: pointer; font-weight: 600; list-style: disclosure-closed inside; }
+.id-advanced-details[open] summary { margin-bottom: 10px; list-style: disclosure-open inside; }
+.id-meta { display: grid; grid-template-columns: minmax(7rem, 35%) 1fr; gap: 4px 12px; margin: 0 0 10px; }
+.id-meta dt { color: var(--muted); margin: 0; }
+.id-meta dd { margin: 0; word-break: break-all; }
+#id-iota-doc { max-height: 220px; overflow: auto; margin-top: 8px; font-size: 0.75rem; }
 .cred-item {
   display: flex; align-items: center; gap: 12px; padding: 11px 13px;
   background: rgba(0, 0, 0, 0.3); border: 1px solid var(--card-border); border-radius: 12px;
