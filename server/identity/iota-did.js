@@ -2,7 +2,7 @@
 // Erstellung/Veröffentlichung folgt im gleichen Muster wie Wallet-tx/build (Client signiert).
 import { getClient } from '../wallet.js';
 import { config } from '../config.js';
-import { mapIdentityNetwork } from './iota-network.js';
+import { networkFromDid } from './iota-network.js';
 
 export { mapIdentityNetwork, assertNetworkMatch } from './iota-network.js';
 
@@ -24,7 +24,7 @@ export async function resolveIotaDid(didString) {
   if (!did.startsWith('did:iota:')) throw new Error('Ungültige did:iota-Syntax.');
   const { IotaDID, IdentityClientReadOnly } = await identityWasm();
   const iotaDid = IotaDID.parse(did);
-  const network = mapIdentityNetwork(iotaDid.network());
+  const network = await networkFromDid(iotaDid.network(), (n) => getClient(n).getChainIdentifier());
   const client = getClient(network);
   const readOnly = await IdentityClientReadOnly.create(client);
   const doc = await readOnly.resolveDid(iotaDid);

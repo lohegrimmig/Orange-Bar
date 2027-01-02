@@ -64,3 +64,8 @@ export async function signOid4vpJwt({ holderDid, audience, nonce, verifiableCred
   const sig = await ed.signAsync(new TextEncoder().encode(signingInput), secretSeed);
   return `${signingInput}.${b64uBytes(sig)}`;
 }
+
+/** Nur der vom Nutzer gewählte Nachweis zählt – nie stillschweigend einen anderen senden. */
+export function chosenOid4vpMatch(matches, credentialId) {
+  return (matches || []).find((m) => m.id === credentialId) || null;
+}

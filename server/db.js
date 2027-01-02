@@ -370,6 +370,17 @@ const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_user_iota_dids_did ON user_iota_dids(did);
   `,
+  // v18: v1.8.0 trug Aussteller hochgeladener Nachweise ungeprüft als vertrauenswürdig
+  // ein. Diese Einträge und die darauf beruhenden Entitlements entfernen.
+  `
+  DELETE FROM entitlements WHERE EXISTS (
+    SELECT 1 FROM trusted_issuers t
+    WHERE t.issuer_did = entitlements.issuer_did AND t.scope = 'instance' AND t.demo = 0
+      AND (t.note LIKE 'walt.id OID4VCI (%' OR t.note = 'OID4VCI external issuer'));
+  DELETE FROM trusted_issuers
+  WHERE scope = 'instance' AND demo = 0
+    AND (note LIKE 'walt.id OID4VCI (%' OR note = 'OID4VCI external issuer');
+  `,
 ];
 
 function migrate() {

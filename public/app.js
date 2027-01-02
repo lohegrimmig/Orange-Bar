@@ -14,7 +14,7 @@ import {
 import { encodePrivateKey, decodePrivateKey } from '/wallet-key.js';
 import { obUrl } from '/ob-path.js';
 import { createAppConnect } from '/app-connect.js';
-import { signOid4vciProofJwt, signOid4vpJwt } from '/identity-oid4.js';
+import { signOid4vciProofJwt, signOid4vpJwt, chosenOid4vpMatch } from '/identity-oid4.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -4346,8 +4346,8 @@ async function presentOid4vpCredential(msgEl) {
   try {
     setMsg(msgEl, t('id.checking'), true);
     const parsed = await api('/api/identity/oid4vp/parse', { input });
-    const match = parsed.matches?.find((m) => m.id === credentialId) || parsed.matches?.[0];
-    if (!match) throw new Error(t('id.oid4vpNoMatch'));
+    const match = chosenOid4vpMatch(parsed.matches, credentialId);
+    if (!match) throw new Error(t(parsed.matches?.length ? 'id.oid4vpChosenNoMatch' : 'id.oid4vpNoMatch'));
     const dcqlMatchId = match.dcqlId || 'cred1';
     setMsg(msgEl, t('pay.check'), true);
     const { challengeId, options } = await api('/api/identity/oid4vp/present/options', {
@@ -4611,7 +4611,7 @@ async function maybeHandleVerifyRequest() {
 }
 
 async function refreshVerifyPane() {
-  const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}`);
+  const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}?policy=${encodeURIComponent(verifyPolicyId)}`);
   const me = await api('/api/identity/me');
   const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
   const match = credType ? me.credentials.find((c) => c.type === credType) : null;

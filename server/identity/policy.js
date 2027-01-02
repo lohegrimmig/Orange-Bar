@@ -7,6 +7,7 @@
 import {
   findTrustedIssuer, upsertEntitlement, getEntitlement, now,
 } from '../db.js';
+import { config } from '../config.js';
 import { proofHash, nowSec } from './vc.js';
 
 // Entitlement-Laufzeit: höchstens 180 Tage, nie länger als das Credential gilt.
@@ -20,10 +21,13 @@ export function requiredPolicyIds(project) {
   return [];
 }
 
-/** Prüft, ob ein Nutzer alle Policies eines Projekts erfüllt (O(1)-Lookup). */
-export function policyCheck(project, userId) {
+/**
+ * Prüft, ob ein Nutzer Policies erfüllt (O(1)-Lookup). Standard: die des Projekts;
+ * bei Verifizierungsanfragen muss die ANGEFRAGTE Policy übergeben werden.
+ */
+export function policyCheck(project, userId, policyIds = requiredPolicyIds(project)) {
   const missing = [];
-  for (const policyId of requiredPolicyIds(project)) {
+  for (const policyId of policyIds) {
     const e = getEntitlement.get(userId, project.id, policyId);
     if (!e || e.expires_at <= now()) missing.push(policyId);
   }
@@ -48,7 +52,8 @@ export function policyRequirement(policyId) {
 /**
  * Wertet ein verifiziertes Credential (JWT-Payload) gegen eine Policy aus und
  * schreibt bei Erfolg das Entitlement. Vertrauens-Regeln:
- *  - Aussteller muss in der Trust-Registry stehen (Scope 'instance' oder Projekt).
+ *  - Aussteller muss in der Trust-Registry (Scope 'instance' oder Projekt) oder in
+ *    ORANGE_TRUSTED_ISSUERS stehen.
  *  - Demo-Aussteller werden für Mainnet-Projekte ABGELEHNT (Demo-Phase, bis
  *    echte Aussteller veröffentlicht sind).
  * @returns {{ok:true, entitlement:object}|{ok:false, error:string, code:string}}
@@ -63,7 +68,8 @@ export function evaluateAndGrant({ project, userId, policyId, vcPayload, jwt }) 
   }
 
   const issuerDid = vcPayload.iss;
-  const trust = findTrustedIssuer.get(req.credentialType, issuerDid, project.id);
+  const trust = findTrustedIssuer.get(req.credentialType, issuerDid, project.id)
+    || config.trustedIssuers.find((i) => i.credentialType === req.credentialType && i.issuerDid === issuerDid);
   if (!trust) {
     return { ok: false, code: 'untrusted-issuer', error: 'Aussteller ist nicht in der Trust-Registry.' };
   }

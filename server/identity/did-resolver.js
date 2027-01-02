@@ -5,7 +5,7 @@ import { config } from '../config.js';
 
 function didKeyDocument(did) {
   publicKeyFromDidKey(did);
-  const multibase = did.slice('did:key:z'.length);
+  const multibase = did.slice('did:key:'.length); // inkl. Multibase-Präfix 'z'
   const vmId = `${did}#${multibase}`;
   const didDocument = {
     '@context': [
@@ -34,6 +34,12 @@ function wrapResolution(didDocument, extraMeta = {}) {
   };
 }
 
+/** IOTA liefert { doc, meta } – Dritte erwarten in didDocument das reine DID-Dokument. */
+export function iotaResolution({ document, deactivated, network }) {
+  const { created, updated } = document.meta || {};
+  return wrapResolution(document.doc, { created, updated, deactivated, network });
+}
+
 /** Percent-encoded oder plain DID → Resolution-Ergebnis (DID Core 1.0). */
 export async function resolveDidUniversal(didString) {
   let did = String(didString || '').trim();
@@ -44,8 +50,7 @@ export async function resolveDidUniversal(didString) {
   if (did.startsWith('did:key:')) return didKeyDocument(did);
   if (did.startsWith('did:iota:')) {
     if (!config.identityIotaEnabled) throw new Error('did:iota-Auflösung ist deaktiviert.');
-    const { document, deactivated, network } = await resolveIotaDid(did);
-    return wrapResolution(document, { deactivated, network });
+    return iotaResolution(await resolveIotaDid(did));
   }
   throw new Error(`DID-Methode nicht unterstützt: ${did.split(':')[1]}`);
 }

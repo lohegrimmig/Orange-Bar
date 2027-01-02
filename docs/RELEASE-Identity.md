@@ -18,6 +18,7 @@ Orange-Bar **1.8.0** ergänzt IOTA-Identity (`did:iota`), walt.id **OID4VCI/OID4
 
 - [ ] `ORANGE_WALTID_DEV=0` (außer bewusst nur localhost)
 - [ ] `ORANGE_WALTID_ISSUER_URL` / `ORANGE_WALTID_VERIFIER_URL` nur wenn Dienste betrieben werden; Management-APIs nicht öffentlich
+- [ ] `ORANGE_TRUSTED_ISSUERS` für jeden externen Aussteller setzen, dessen Nachweise zählen sollen (sonst `untrusted-issuer`)
 - [ ] `ORANGE_IDENTITY_IOTA` nach Bedarf; Mainnet-Schreiben nur mit `ORANGE_IDENTITY_ALLOW_MAINNET=1`
 - [ ] Resolver `GET /api/did/1.1/identifiers/*` in walt.id/Drittanbieter eintragen, falls `did:iota` geprüft werden soll
 

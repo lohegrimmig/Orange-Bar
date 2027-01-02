@@ -1,7 +1,7 @@
 // Empfangene OID4VCI-Credentials prüfen und im Vault ablegen.
 import { randomUUID } from 'node:crypto';
 import { encrypt } from '../crypto.js';
-import { insertVaultCredential, insertTrustedIssuer, now } from '../db.js';
+import { insertVaultCredential, now } from '../db.js';
 import { verifyCredentialJwt, nowSec } from './vc.js';
 import { getUserDid } from './issuer.js';
 
@@ -9,10 +9,13 @@ import { getUserDid } from './issuer.js';
  * @param {object} p
  * @param {string} p.userId
  * @param {string} p.jwt compact JWT-VC
- * @param {string} [p.allowedIssuerOrigin] walt.id Basis-URL (Vertrauensanker)
+ *
+ * Ablegen schafft KEIN Vertrauen: Das JWT kommt vom Client und kann selbst
+ * signiert sein. Welche Aussteller zählen, legt nur der Betreiber fest
+ * (ORANGE_TRUSTED_ISSUERS) – ausgewertet in policy.js.
  * @returns {Promise<object>} Vault-Metadaten
  */
-export async function storeOid4vciJwtCredential(userId, jwt, { allowedIssuerOrigin } = {}) {
+export async function storeOid4vciJwtCredential(userId, jwt) {
   const { payload } = await verifyCredentialJwt(jwt);
   const types = payload.vc?.type || [];
   const credType = types.find((t) => t !== 'VerifiableCredential') || types[0] || 'VerifiableCredential';
@@ -22,9 +25,6 @@ export async function storeOid4vciJwtCredential(userId, jwt, { allowedIssuerOrig
   }
   const issuerDid = payload.iss;
   if (!issuerDid) throw new Error('Credential ohne iss.');
-
-  insertTrustedIssuer.run('instance', credType, issuerDid, 0,
-    allowedIssuerOrigin ? `walt.id OID4VCI (${allowedIssuerOrigin})` : 'OID4VCI external issuer');
 
   const id = randomUUID();
   const expiresAt = payload.exp && Number.isFinite(payload.exp) ? payload.exp : nowSec() + 365 * 24 * 3600;

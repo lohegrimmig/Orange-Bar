@@ -33,6 +33,15 @@ export const TRUSTED_APP_ORIGINS = originList([
   process.env.ORANGE_ILF_ENGINE_ORIGINS || '',
 ].join(','));
 
+/** "Typ=did:key:…,Typ2=did:key:…" → [{ credentialType, issuerDid }]; Ungültiges → Startfehler. */
+export function parseTrustedIssuers(raw) {
+  return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
+    const m = /^([^=\s]+)\s*=\s*(did:key:z[1-9A-HJ-NP-Za-km-z]+)$/.exec(entry);
+    if (!m) throw new Error(`ORANGE_TRUSTED_ISSUERS: ungültiger Eintrag „${entry}“ (erwartet: CredentialTyp=did:key:z…).`);
+    return { credentialType: m[1], issuerDid: m[2] };
+  });
+}
+
 export const config = {
   version: APP_VERSION,
   port: PORT,
@@ -107,5 +116,7 @@ export const config = {
   waltidDevOffers: ['1', 'true', 'yes', 'on'].includes(
     String(process.env.ORANGE_WALTID_DEV || '').trim().toLowerCase(),
   ),
+  // Externe Aussteller, deren Nachweise für Policies zählen – nur der Betreiber entscheidet das.
+  trustedIssuers: parseTrustedIssuers(process.env.ORANGE_TRUSTED_ISSUERS),
   waltidDefaultProfile: (process.env.ORANGE_WALTID_PROFILE || 'openBadgeCredential').trim(),
 };

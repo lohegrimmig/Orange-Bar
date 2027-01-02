@@ -87,11 +87,14 @@ export function sessionIdFromRequestUri(requestUri) {
   return m ? m[1] : null;
 }
 
-/** Verifier2-Session: erfolgreiche Präsentation (heuristisch, API-Versionen). */
+// Exakte Werte: Teilwort-Suche hielte „UNSUCCESSFUL“ oder „invalid“ für Erfolg.
+const SUCCESS_STATUS = new Set(['successful', 'success', 'succeeded', 'verified', 'valid', 'accepted']);
+
+/** Verifier2-Session: erfolgreiche Präsentation. Ein gemeldeter Status entscheidet immer. */
 export function verifierSessionSucceeded(session) {
   if (!session || typeof session !== 'object') return false;
   const st = String(session.status || session.state || '').toLowerCase();
-  if (/(verified|success|succeeded|valid|accepted)/.test(st)) return true;
+  if (st) return SUCCESS_STATUS.has(st);
   if (session.presentationResult?.success === true) return true;
   const policies = session.policy_results || session.policyResults;
   if (Array.isArray(policies) && policies.length) {

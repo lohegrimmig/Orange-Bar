@@ -29,6 +29,7 @@ ORANGE_WALTID_ISSUER_URL=http://127.0.0.1:7005
 ORANGE_WALTID_VERIFIER_URL=http://127.0.0.1:7004
 ORANGE_WALTID_DEV=1
 ORANGE_WALTID_PROFILE=openBadgeCredential
+ORANGE_TRUSTED_ISSUERS=OpenBadgeCredential=did:key:z6Mk…   # DID eures Issuers
 ```
 
 - Nur URLs von diesen **Origins** werden akzeptiert.
@@ -60,7 +61,7 @@ Verifizierungsanfragen können generische Policies nutzen:
 
 `POST /api/verify/request` mit `"policy": "cred:OpenBadgeCredential"`
 
-Der Nutzer legt ein passendes Credential per bestehendem **present**-Flow (Passkey) oder OID4VP vor; Orange-Bar prüft Typ + Trust-Registry (`cred:` = nur Typ, kein Claim-Prädikat).
+Der Nutzer legt ein passendes Credential per bestehendem **present**-Flow (Passkey) oder OID4VP vor; Orange-Bar prüft Typ + Aussteller (`ORANGE_TRUSTED_ISSUERS`; `cred:` = nur Typ, kein Claim-Prädikat).
 
 ## API-Übersicht
 

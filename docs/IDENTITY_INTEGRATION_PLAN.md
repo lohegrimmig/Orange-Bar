@@ -192,7 +192,7 @@ server/identity/resolver.js ← did:iota für walt.id / interne Prüfung
 ### Welle 2 — walt.id OID4VCI ✅ (Stand Jan 2026)
 
 1. ~~Docker-Compose~~ → **Anleitung** `contrib/waltid/README.md` (Issuer2 Port **7005**, Gradle/Docker optional).
-2. ✅ `server/identity/waltid-client.js`, `oid4vci.js`, `oid4vci-vault.js` — Offer, Proxy, JWT→Vault + `trusted_issuers`.
+2. ✅ `server/identity/waltid-client.js`, `oid4vci.js`, `oid4vci-vault.js` — Offer, Proxy, JWT→Vault; Vertrauen nur über `ORANGE_TRUSTED_ISSUERS`.
 3. ✅ API unter `/api/identity/oid4vci/*` (parse, token, nonce, credential, store, dev/offer); Holder-Proof **Client** (`public/identity-oid4.js`).
 4. ✅ Identity-UI (Offer-Textarea, tx_code, Receive, Test-Offer bei Dev/localhost), i18n DE/EN/ES, `sw.js`-Cache.
 

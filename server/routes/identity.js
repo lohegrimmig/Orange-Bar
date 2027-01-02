@@ -132,11 +132,17 @@ identityRouter.delete('/credentials/:id', (req, res) => {
 });
 
 // Entitlement-Status für ein Projekt (Wallet-UI entscheidet, ob verifiziert werden muss).
+// Mit ?policy=… zählt die angefragte Policy statt der des Projekts.
 identityRouter.get('/status/:projectId', (req, res) => {
   const project = getProject.get(req.params.projectId);
   if (!project) return res.status(404).json({ error: 'Projekt nicht gefunden.' });
-  const check = policyCheck(project, req.user.id);
-  res.json({ required: requiredPolicyIds(project), ...check });
+  let required = requiredPolicyIds(project);
+  if (req.query.policy !== undefined) {
+    const policyId = String(req.query.policy);
+    if (!policyRequirement(policyId)) return res.status(400).json({ error: 'Unbekannte Policy.' });
+    required = [policyId];
+  }
+  res.json({ required, ...policyCheck(project, req.user.id, required) });
 });
 
 // ---------- Nachweis vorlegen: Schritt 1 (Passkey-Challenge) ----------
@@ -241,7 +247,7 @@ identityRouter.post('/share/:verifyRequestId', (req, res) => {
     return res.status(400).json({ error: 'Verifizierungsanfrage ungültig oder abgelaufen.' });
   }
   const project = getProject.get(vr.project_id);
-  const check = policyCheck(project, req.user.id);
+  const check = policyCheck(project, req.user.id, [vr.policy_id]);
   if (!check.ok) return res.status(403).json({ error: 'Policy noch nicht erfüllt.', missing: check.missing });
   updateVerifyRequestStatus.run('verified', vr.id);
   res.json({ ok: true });
@@ -366,7 +372,7 @@ identityRouter.post('/oid4vci/parse',
         offer,
         configurationIds: configurationIdsFromOffer(offer),
         credentialIssuer: offer.credential_issuer,
-        txCodeRequired: grant.txCode === 'required',
+        txCodeRequired: grant.txCodeRequired,
         issuerDisplay: meta.credential_issuer?.display || meta.display,
       });
     } catch (err) {
@@ -380,8 +386,8 @@ identityRouter.post('/oid4vci/token',
     if (!isWaltidIssuerConfigured()) return res.status(503).json({ error: 'OID4VCI: Issuer nicht konfiguriert.' });
     try {
       const offer = await resolveCredentialOffer(String(req.body?.input || ''));
-      const { code, txCode } = preAuthorizedGrant(offer);
-      if (txCode === 'required' && !req.body?.txCode) {
+      const { code, txCodeRequired } = preAuthorizedGrant(offer);
+      if (txCodeRequired && !req.body?.txCode) {
         return res.status(400).json({ error: 'Dieses Angebot verlangt einen Transaktionscode (tx_code).', code: 'tx-code-required' });
       }
       const token = await exchangePreAuthorizedToken({
@@ -425,12 +431,11 @@ identityRouter.post('/oid4vci/credential', async (req, res) => {
 identityRouter.post('/oid4vci/store',
   rateLimit({ windowMs: 60_000, max: 15, key: (req) => `oid4-store:${req.user?.id}` }),
   async (req, res) => {
+    if (!isWaltidIssuerConfigured()) return res.status(503).json({ error: 'OID4VCI: Issuer nicht konfiguriert.' });
     const jwt = String(req.body?.jwt || '');
     if (!jwt) return res.status(400).json({ error: 'jwt fehlt.' });
     try {
-      const meta = await storeOid4vciJwtCredential(req.user.id, jwt, {
-        allowedIssuerOrigin: config.waltidIssuerBaseUrl,
-      });
+      const meta = await storeOid4vciJwtCredential(req.user.id, jwt);
       res.json({ ok: true, credential: meta });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -453,7 +458,7 @@ identityRouter.post('/oid4vci/dev/offer', async (req, res) => {
     res.json({
       offer,
       offerUri: offer?.credential_issuer
-        ? `openid-credential-offer://?credential_offer=${Buffer.from(JSON.stringify(offer)).toString('base64url')}`
+        ? `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}`
         : null,
       receipt,
     });

@@ -30,3 +30,11 @@ test('vp_token object wrapper', () => {
   const tok = buildVpTokenObject('cred1', 'eyJ.fake');
   assert.deepEqual(tok, { cred1: ['eyJ.fake'] });
 });
+
+test('Auswahl: nur der gewählte Nachweis, nie ein anderer passender', async () => {
+  const { chosenOid4vpMatch } = await import('../public/identity-oid4.js');
+  const matches = [{ id: 'a', dcqlId: 'cred1' }, { id: 'b', dcqlId: 'cred2' }];
+  assert.equal(chosenOid4vpMatch(matches, 'b').dcqlId, 'cred2');
+  assert.equal(chosenOid4vpMatch(matches, 'c'), null);
+  assert.equal(chosenOid4vpMatch(undefined, 'a'), null);
+});

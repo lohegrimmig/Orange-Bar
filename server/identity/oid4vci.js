@@ -3,56 +3,55 @@ import {
   assertWaltidIssuerAllowed, waltidFetch, waltidIssuerOrigin,
 } from './waltid-client.js';
 
-const OFFER_PREFIX = 'openid-credential-offer://';
+const OFFER_SCHEME = /^openid-credential-offer:/i;
 
-function b64uDecodeJson(s) {
-  const padded = s.replace(/-/g, '+').replace(/_/g, '/');
-  const buf = Buffer.from(padded, 'base64');
-  return JSON.parse(buf.toString('utf8'));
+/** credential_offer: laut OID4VCI URL-kodiertes JSON; Base64url (Orange-Bar 1.8.0) bleibt lesbar. */
+function decodeEmbeddedOffer(value) {
+  const v = value.trim();
+  try {
+    return JSON.parse(v.startsWith('{') ? v : Buffer.from(v, 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('credential_offer ist kein gültiges JSON.');
+  }
 }
 
-/** Offer-String (URI, URL oder JSON) → Credential-Offer-Objekt. */
-export function parseCredentialOfferInput(raw) {
+/**
+ * Offer-Eingabe (URI, URL oder JSON) lesen, ohne Netzwerk.
+ * @returns {{offer: object}|{byReference: string}}
+ */
+export function parseCredentialOfferInputSync(raw) {
   const s = String(raw || '').trim();
   if (!s) throw new Error('Kein Credential-Angebot angegeben.');
-  if (s.startsWith('{')) return JSON.parse(s);
-  if (s.startsWith(OFFER_PREFIX)) {
-    const q = s.slice(OFFER_PREFIX.length).replace(/^\?/, '');
-    const params = new URLSearchParams(q);
-    const embedded = params.get('credential_offer');
-    if (embedded) return b64uDecodeJson(embedded);
-    throw new Error('openid-credential-offer ohne credential_offer-Parameter.');
-  }
+  if (s.startsWith('{')) return { offer: decodeEmbeddedOffer(s) };
   let url;
   try { url = new URL(s); } catch {
     throw new Error('Unbekanntes Angebotsformat (erwartet: openid-credential-offer://, https-URL oder JSON).');
   }
-  const emb = url.searchParams.get('credential_offer');
-  if (emb) return b64uDecodeJson(emb);
-  if (url.searchParams.get('id') && /credential-offer/i.test(url.pathname)) {
-    throw new Error('Offer-by-reference: bitte die vollständige Offer-URL eingeben (wird automatisch aufgelöst).');
+  const embedded = url.searchParams.get('credential_offer');
+  const reference = url.searchParams.get('credential_offer_uri');
+  if (embedded && reference) throw new Error('Angebot enthält credential_offer und credential_offer_uri – nur eines ist erlaubt.');
+  if (embedded) return { offer: decodeEmbeddedOffer(embedded) };
+  if (reference) return { byReference: reference };
+  // Direkt eingefügte Referenz-URL des Issuers (…/credential-offer?id=…).
+  if (!OFFER_SCHEME.test(s) && url.searchParams.get('id') && /credential-offer/i.test(url.pathname)) {
+    return { byReference: s };
   }
-  throw new Error('URL enthält kein credential_offer.');
+  throw new Error('Angebot ohne credential_offer oder credential_offer_uri.');
+}
+
+/** Eingebettetes Angebot → Objekt; Referenzen brauchen resolveCredentialOffer(). */
+export function parseCredentialOfferInput(raw) {
+  const { offer } = parseCredentialOfferInputSync(raw);
+  if (!offer) throw new Error('Angebot ist nur per Referenz angegeben.');
+  return offer;
 }
 
 async function fetchOfferByReference(offerUrl) {
   assertWaltidIssuerAllowed(offerUrl);
-  const res = await fetch(offerUrl, { headers: { Accept: 'application/json' } });
+  const res = await fetch(offerUrl, { headers: { Accept: 'application/json' }, redirect: 'error' });
   const text = await res.text();
   if (!res.ok) throw new Error(`Credential-Offer-Abruf fehlgeschlagen (${res.status}).`);
   return JSON.parse(text);
-}
-
-/** Synchroner Parse; Referenz-URLs brauchen resolveCredentialOffer(). */
-export function parseCredentialOfferInputSync(raw) {
-  const s = String(raw || '').trim();
-  try {
-    const u = new URL(s);
-    if (u.searchParams.get('id') && /credential-offer/i.test(u.pathname)) {
-      return { byReference: s };
-    }
-  } catch { /* kein URL */ }
-  return { offer: parseCredentialOfferInput(raw) };
 }
 
 export async function resolveCredentialOffer(raw) {
@@ -79,7 +78,8 @@ export function preAuthorizedGrant(offer) {
   if (!g?.['pre-authorized_code']) throw new Error('Angebot enthält keinen Pre-Authorized-Code.');
   return {
     code: g['pre-authorized_code'],
-    txCode: g.user_pin_required ? 'required' : (g.tx_code ?? null),
+    // OID4VCI 1.0: schon ein (auch leeres) tx_code-Objekt verlangt den Code; user_pin_required = ältere Drafts.
+    txCodeRequired: !!g.tx_code || g.user_pin_required === true,
   };
 }
 

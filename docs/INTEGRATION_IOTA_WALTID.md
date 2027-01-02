@@ -127,6 +127,7 @@ Die PWA übergibt diese Felder automatisch, wenn eine Verify-Banner-Session akti
 ## Architektur & Sicherheit
 
 - **Schlüssel:** Ed25519-Seed nur im Browser (PRF); Server speichert VC verschlüsselt.
+- **Vertrauen:** Empfangene Nachweise gelten erst, wenn der Betreiber den Aussteller freigibt: `ORANGE_TRUSTED_ISSUERS=OpenBadgeCredential=did:key:z6Mk…` (mehrere mit Komma). Die DID des Ausstellers steht im Nachweis (`GET /api/identity/me` → `issuerDid`) – vor dem Eintragen beim Aussteller gegenprüfen.
 - **SSRF:** Issuer-/Verifier-URLs müssen zur konfigurierten Origin passen.
 - **Dev-APIs:** `dev/offer`, `dev/session` nur bei `ORANGE_WALTID_DEV=1` oder `localhost`-RP.
 - **Resolver:** Öffentlich rate-limited; keine Session nötig.
@@ -149,7 +150,7 @@ Die PWA übergibt diese Felder automatisch, wenn eine Verify-Banner-Session akti
 | Issuer/Offer 503 | `ORANGE_WALTID_ISSUER_URL`, Issuer2 läuft, `waltid-smoke.mjs` |
 | Verifier parse 400 | Authorization-URL aktuell? Session abgelaufen? |
 | Kein PRF / Self-Custody | Custodial-Modus unterstützt keine OID4-Proofs |
-| Policy schlägt fehl | Trust-Registry: Aussteller nach OID4VCI-Empfang eingetragen |
+| Policy schlägt fehl (`untrusted-issuer`) | Aussteller-DID für diesen Typ in `ORANGE_TRUSTED_ISSUERS` eingetragen? Server neu gestartet? |
 | `did:iota` Gas | Faucet / Projekt-Gas; Fehlercode `insufficient-gas` |
 
 ## Referenz: relevante APIs
