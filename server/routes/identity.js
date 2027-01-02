@@ -47,7 +47,7 @@ import {
   presentationSubmissionTarget, submitDirectPost, getVerificationSessionInfo,
 } from '../identity/oid4vp.js';
 import { verifyCredentialJwt } from '../identity/vc.js';
-import { evaluateAndGrant, policyCheckLive, requiredPolicyIds, policyRequirement } from '../identity/policy.js';
+import { evaluateAndGrant, policyCheckLive, requiredPolicyIds, policyRequirement, trustedIssuer } from '../identity/policy.js';
 import { originAllowed } from '../projects.js';
 import { returnUrlFields } from '../return-url.js';
 
@@ -101,6 +101,8 @@ identityRouter.use(requireAuth);
 // Überblick: eigene DID, Vault-Inhalt, Entitlements, Demo-Status-Infos.
 identityRouter.get('/me', (req, res) => {
   ensureInstanceIssuer();
+  // ?project=…: markiert Nachweise, deren Aussteller dieses Projekt akzeptiert (Auswahl beim Vorlegen).
+  const project = req.query.project ? getProject.get(String(req.query.project)) : null;
   const iotaRow = getUserIotaDid.get(req.user.id, req.user.network || config.iotaNetwork);
   res.json({
     did: getUserDid(req.user.id),
@@ -110,6 +112,7 @@ identityRouter.get('/me', (req, res) => {
     credentials: listVaultCredentials.all(req.user.id).map((c) => ({
       id: c.id, type: c.type, issuerDid: c.issuer_did, format: c.format,
       demo: !!c.demo, expiresAt: c.expires_at, createdAt: c.created_at,
+      ...(project ? { accepted: !!trustedIssuer(project, c.type, c.issuer_did) } : {}),
     })),
     entitlements: listEntitlements.all(req.user.id),
     ageCheck: isAgeCheckConfigured(),

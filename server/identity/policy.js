@@ -5,7 +5,8 @@
 // folgen auf denselben Primitiven (in Entwicklung: wird implementiert, sobald
 // die zugehörigen Aussteller/Framework-Teile veröffentlicht sind).
 import {
-  findTrustedIssuer, upsertEntitlement, getEntitlement, markEntitlementChecked, deleteEntitlement, now,
+  findTrustedIssuer, upsertEntitlement, getEntitlement, markEntitlementChecked, deleteEntitlement,
+  issuerOwnedBy, now,
 } from '../db.js';
 import { config } from '../config.js';
 import { proofHash, nowSec } from './vc.js';
@@ -13,6 +14,7 @@ import { recheckIotaStatus, statusRef } from './iota-issuer.js';
 import { isMainnetIotaDid } from './iota-network.js';
 
 // Entitlement-Laufzeit: höchstens 180 Tage, nie länger als das Credential gilt.
+export const MEMBER_CREDENTIAL = 'MemberCredential';
 const ENTITLEMENT_MAX_TTL = 180 * 24 * 3600;
 // did:iota-Nachweise: Sperrung spätestens nach 5 Minuten bemerken. Ist der Knoten nicht
 // erreichbar, zählt die letzte erfolgreiche Prüfung noch 1 Stunde, danach gilt der Nachweis nicht.
@@ -38,6 +40,14 @@ export function policyCheck(project, userId, policyIds = requiredPolicyIds(proje
     if (!e || e.expires_at <= now()) missing.push(policyId);
   }
   return missing.length ? { ok: false, missing } : { ok: true, missing: [] };
+}
+
+/** Trust-Eintrag für einen Aussteller oder null. Eigene Mitgliedsnachweise gelten in eigenen Projekten. */
+export function trustedIssuer(project, credentialType, issuerDid) {
+  return findTrustedIssuer.get(credentialType, issuerDid, project.id)
+    || config.trustedIssuers.find((i) => i.credentialType === credentialType && i.issuerDid === issuerDid)
+    || (credentialType === MEMBER_CREDENTIAL && issuerOwnedBy.get(issuerDid, project.barkeeper_id ?? '') && { demo: 0 })
+    || null;
 }
 
 /** Wie policyCheck, prüft vorher aber gesperrte did:iota-Nachweise nach. Für alle Zugangsentscheidungen. */
@@ -97,8 +107,7 @@ export function evaluateAndGrant({ project, userId, policyId, vcPayload, jwt }) 
   }
 
   const issuerDid = vcPayload.iss;
-  const trust = findTrustedIssuer.get(req.credentialType, issuerDid, project.id)
-    || config.trustedIssuers.find((i) => i.credentialType === req.credentialType && i.issuerDid === issuerDid);
+  const trust = trustedIssuer(project, req.credentialType, issuerDid);
   if (!trust) {
     return { ok: false, code: 'untrusted-issuer', error: 'Aussteller ist nicht in der Trust-Registry.' };
   }

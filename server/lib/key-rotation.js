@@ -14,6 +14,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: 'instance_issuer', column: 'key_ciphertext' },
   { table: 'verified_issuer', column: 'key_ciphertext' },
   { table: 'agent_stations', column: 'key_ciphertext' },
+  { table: 'issuer_members', column: 'label_ciphertext' },
 ];
 
 /** BLOB-Spalten, die NICHT mit dem Master-Key verschlüsselt sind. */

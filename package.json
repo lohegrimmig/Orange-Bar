@@ -14,6 +14,7 @@
     "test:e2e": "node tests/e2e/mobile.e2e.js",
     "test:e2e:link": "node tests/e2e/ilf-link-banner.e2e.js",
     "test:e2e:nc": "node tests/e2e/mobile.e2e.js --non-custodial",
+    "test:e2e:club": "node tests/e2e/club.e2e.js",
     "mcp": "node mcp/orange-bar-mcp.js",
     "admin": "node scripts/admin.mjs",
     "rotate-master-key": "node scripts/rotate-master-key.mjs"

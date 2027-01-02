@@ -16,8 +16,25 @@ Wallet lauten. Vor dem Eintragen beim Aussteller gegenprüfen.
 Ein Projekt verlangt den Nachweis mit der Policy `cred:MemberCredential`. Dabei zählen nur Typ und
 Aussteller, nicht einzelne Angaben (Ausnahme: `age16`/`age18` mit `AgeCredential`).
 
-In die Wallet kommt der Nachweis derzeit nur über einen konfigurierten walt.id-Issuer
+In die Wallet kommt der Nachweis über die Vereinsseite (unten) oder einen konfigurierten walt.id-Issuer
 ([Anleitung](INTEGRATION_IOTA_WALTID.md)), der mit dem Schlüssel der `did:iota` signiert.
+
+## Aussteller-Seite für Vereine (`/verein.html`)
+
+1. **Einrichten:** Konto mit Self-Custody-Wallet und etwas IOTA für die Gebühr. Der Passkey legt die `did:iota` samt leerer Sperrliste an. Im Mainnet nur mit `ORANGE_IDENTITY_ALLOW_MAINNET=1`.
+2. **Einladen:** Link oder QR-Code teilen. Mitglieder melden sich in ihrer Wallet an und geben einen Namen an.
+3. **Annehmen:** Der Verein entscheidet über jede Anfrage und unterschreibt per Passkey (kostenlos, bis zu 20 auf einmal). Gültig 3, 12 oder 24 Monate, verlängerbar.
+4. **Sperren:** kostet eine kleine Gebühr und ist endgültig. Danach ist nur ein neuer Nachweis nach neuer Anfrage möglich.
+
+Der Nachweis `MemberCredential` enthält Vereinsnamen und Wallet-Kennung, nicht den Namen des Mitglieds.
+In Projekten desselben Kontos gilt er automatisch. Andere Betreiber tragen die DID in `ORANGE_TRUSTED_ISSUERS` ein.
+
+**Grenzen und Datenschutz**
+
+- Der Vereinsname ist nicht geprüft. Die Beitrittsseite weist darauf hin.
+- Wer den Passkey des Vereins verliert, kann weder ausstellen noch sperren: mindestens zwei Passkeys einrichten.
+- Der Verein sieht die angegebenen Namen. Sie liegen verschlüsselt auf dem Server, der Betreiber kann sie aber entschlüsseln.
+  Verein und Betreiber brauchen dafür in der Regel eine Vereinbarung zur Auftragsverarbeitung; die Datenschutzerklärung ist zu ergänzen.
 
 ## Was geprüft wird
 

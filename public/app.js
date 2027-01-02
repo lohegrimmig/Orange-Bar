@@ -660,6 +660,14 @@ function enterWallet({ address, user, networks, barkeeperCanCreate, barkeeperMod
   maybeHandleIlfShopLink();
   maybeHandleIlfMarket();
   appConnect?.show();
+  returnToClubPage();
+}
+
+/** Wer sich von der Vereinsseite aus anmeldet, kehrt dorthin zurück (nur diese eine eigene Seite). */
+function returnToClubPage() {
+  const next = sessionStorage.getItem('ob_club_return');
+  sessionStorage.removeItem('ob_club_return');
+  if (/^(\?join=[\w-]{22})?$/.test(next ?? '-')) location.href = obUrl(`/verein.html${next}`);
 }
 
 function applyNetworkUi() {
@@ -4548,7 +4556,9 @@ function credentialTypeForVerifyPolicy(policyId) {
 
 /** Passender gültiger Nachweis – geprüfte vor Demo-Nachweisen, sonst der neueste. */
 function bestCredential(credentials, type) {
-  const valid = credentials.filter((c) => c.type === type && (!c.expiresAt || c.expiresAt > Date.now() / 1000));
+  let valid = credentials.filter((c) => c.type === type && (!c.expiresAt || c.expiresAt > Date.now() / 1000));
+  // Bei mehreren Ausstellern (z. B. zwei Vereinen) den nehmen, den das Projekt akzeptiert.
+  if (valid.some((c) => c.accepted)) valid = valid.filter((c) => c.accepted);
   return valid.find((c) => !c.demo) || valid[0] || null;
 }
 
@@ -4708,7 +4718,7 @@ async function maybeHandleVerifyRequest() {
 
 async function refreshVerifyPane() {
   const status = await api(`/api/identity/status/${encodeURIComponent(verifyProjectId)}?policy=${encodeURIComponent(verifyPolicyId)}`);
-  const me = await api('/api/identity/me');
+  const me = await api(`/api/identity/me?project=${encodeURIComponent(verifyProjectId)}`);
   const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
   const match = bestCredential(me.credentials, credType);
   const isAge = isAgeVerifyPolicy(verifyPolicyId);
@@ -4746,7 +4756,7 @@ async function presentVerification() {
   const msgEl = $('#verify-msg');
   setMsg(msgEl, '');
   try {
-    const me = await api('/api/identity/me');
+    const me = await api(`/api/identity/me?project=${encodeURIComponent(verifyProjectId)}`);
     const credType = credentialTypeForVerifyPolicy(verifyPolicyId);
     const cred = bestCredential(me.credentials, credType);
     if (!cred) {
