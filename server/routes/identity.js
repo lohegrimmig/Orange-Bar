@@ -26,7 +26,9 @@ import {
 } from '../db.js';
 import { decrypt } from '../crypto.js';
 import { getUserDid, issueDemoAgeCredential, ensureInstanceIssuer } from '../identity/issuer.js';
-import { isAgeCheckConfigured, startAgeCheck, refreshAgeCheck } from '../identity/didit.js';
+import {
+  isAgeCheckConfigured, startAgeCheck, refreshAgeCheck, confirmableAgeCheck, confirmAndIssueAgeCheck,
+} from '../identity/didit.js';
 import { resolveIotaDid, assertNetworkMatch } from '../identity/iota-did.js';
 import { prepareCreateIdentityTx, resolveControlledDidForUser } from '../identity/iota-create.js';
 import { submitSignedTransaction, getAddress, isSelfCustody } from '../wallet.js';
@@ -137,7 +139,7 @@ identityRouter.post('/age-check/start',
       // Rückkehr nur auf die eigene Origin; basePath = Unterverzeichnis hinter einem Proxy.
       const origin = config.origins.includes(req.get('origin')) ? req.get('origin') : config.origins[0];
       const basePath = /^(\/[\w-]+)*$/.test(req.body?.basePath || '') ? (req.body?.basePath || '') : '';
-      res.json(await startAgeCheck(req.user.id, `${origin}${basePath}/?agecheck=1`));
+      res.json(await startAgeCheck(req.user.id, `${origin}${basePath}/`));
     } catch (err) { ageCheckError(res, err); }
   });
 
@@ -145,9 +147,61 @@ identityRouter.post('/age-check/refresh',
   rateLimit({ windowMs: 60_000, max: 30, key: (req) => `age-refresh:${req.user.id}` }),
   async (req, res) => {
     try {
-      res.json(await refreshAgeCheck(req.user.id));
+      // token = Einmal-Code aus der Rückkehr-Adresse (nur auf dem Scan-Gerät vorhanden).
+      res.json(await refreshAgeCheck(req.user.id, req.body?.token));
     } catch (err) { ageCheckError(res, err); }
   });
+
+// Bestätigung auf dem Scan-Gerät: Einmal-Code + Konto + Passkey, erst dann wird ausgestellt.
+identityRouter.post('/age-check/confirm/options',
+  rateLimit({ windowMs: 60_000, max: 10, key: (req) => `age-confirm:${req.user.id}` }),
+  async (req, res) => {
+    try {
+      const checkId = confirmableAgeCheck(req.user.id, req.body?.token);
+      const options = await generateAuthenticationOptions({
+        rpID: config.rpId, userVerification: 'required',
+        allowCredentials: getCredentialsByUser.all(req.user.id).map((c) => ({
+          id: c.id, transports: JSON.parse(c.transports || '[]'),
+        })),
+      });
+      const challengeId = randomUUID();
+      insertChallenge.run(challengeId, 'age-check', req.user.id, options.challenge,
+        JSON.stringify({ checkId }), now() + 120);
+      res.json({ challengeId, options });
+    } catch (err) { ageCheckError(res, err); }
+  });
+
+identityRouter.post('/age-check/confirm', async (req, res) => {
+  const { challengeId, response } = req.body || {};
+  const row = getChallenge.get(String(challengeId || ''));
+  if (!row || row.kind !== 'age-check' || row.user_id !== req.user.id) {
+    return res.status(400).json({ error: 'Unbekannte Challenge.' });
+  }
+  deleteChallenge.run(row.id); // Einmal-Verwendung
+  if (row.expires_at < now()) return res.status(400).json({ error: 'Challenge abgelaufen.' });
+  const passkey = getCredentialById.get(String(response?.id || ''));
+  if (!passkey || passkey.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'Passkey gehört nicht zu diesem Konto.' });
+  }
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response, expectedChallenge: row.challenge, expectedOrigin: config.origins,
+      expectedRPID: config.rpId, requireUserVerification: true,
+      credential: {
+        id: passkey.id, publicKey: passkey.public_key, counter: passkey.counter,
+        transports: JSON.parse(passkey.transports || '[]'),
+      },
+    });
+  } catch (err) {
+    return res.status(400).json({ error: `Passkey-Prüfung fehlgeschlagen: ${err.message}` });
+  }
+  if (!verification.verified) return res.status(401).json({ error: 'Bestätigung fehlgeschlagen.' });
+  updateCredentialCounter.run(verification.authenticationInfo.newCounter, passkey.id);
+  try {
+    res.json(await confirmAndIssueAgeCheck(req.user.id, JSON.parse(row.payload).checkId));
+  } catch (err) { ageCheckError(res, err); }
+});
 
 identityRouter.delete('/credentials/:id', (req, res) => {
   const changed = deleteVaultCredential.run(req.params.id, req.user.id).changes;

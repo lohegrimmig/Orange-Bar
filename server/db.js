@@ -402,6 +402,14 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS idx_age_checks_user ON age_checks(user_id, created_at);
   `,
+  // v20: Altersprüfung gegen weitergeleitete Links. return_hash = SHA-256 des Einmal-Codes in der
+  // Rückkehr-Adresse, confirmed_at = Inhaber hat auf dem Scan-Gerät per Passkey bestätigt.
+  // Neue Status: 'unconfirmed' (Bestätigung fehlt), 'foreign' (Rückkehr in ein anderes Konto).
+  `
+  ALTER TABLE age_checks ADD COLUMN return_hash TEXT;
+  ALTER TABLE age_checks ADD COLUMN confirmed_at INTEGER;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_age_checks_return ON age_checks(return_hash);
+  `,
 ];
 
 function migrate() {
@@ -610,8 +618,11 @@ export const insertVerifiedIssuer = db.prepare(
 
 // --- Identity: Altersprüfung mit Ausweis ---
 export const insertAgeCheck = db.prepare(`
-  INSERT INTO age_checks (id, user_id, session_id, workflow_id, url, created_at, expires_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  INSERT INTO age_checks (id, user_id, session_id, workflow_id, url, return_hash, created_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+export const ageCheckByReturnHash = db.prepare('SELECT * FROM age_checks WHERE return_hash = ?');
+export const confirmAgeCheck = db.prepare(
+  "UPDATE age_checks SET confirmed_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'");
 export const latestAgeCheck = db.prepare(
   'SELECT * FROM age_checks WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1');
 export const countAgeChecksSince = db.prepare(

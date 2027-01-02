@@ -108,6 +108,8 @@ test('Migration v18 entfernt automatisch eingetragene Aussteller und deren Entit
   insertTrustedIssuer.run('instance', 'AgeCredential', 'did:manuell', 0, 'vom Betreiber');
   upsertEntitlement.run('spieler', projectId, 'age18', 'did:rogue', 'h', now(), now() + 999);
   upsertEntitlement.run('spieler', projectId, 'age16', 'did:manuell', 'h', now(), now() + 999);
+  // Spalten aus v20 zurücknehmen, sonst scheitert das erneute Anlegen.
+  db.exec('DROP INDEX idx_age_checks_return; ALTER TABLE age_checks DROP COLUMN return_hash; ALTER TABLE age_checks DROP COLUMN confirmed_at');
   db.pragma('user_version = 17');
   const r = spawnSync(process.execPath, ['-e', "import('./server/db.js').then(() => process.exit(0))"], { env: process.env });
   assert.equal(r.status, 0, String(r.stderr));

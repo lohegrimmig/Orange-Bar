@@ -16,7 +16,7 @@ const { createProject } = await import('../server/projects.js');
 const { decrypt } = await import('../server/crypto.js');
 const { verifyCredentialJwt } = await import('../server/identity/vc.js');
 const { evaluateAndGrant } = await import('../server/identity/policy.js');
-const { startAgeCheck, refreshAgeCheck, evaluateDecision } = await import('../server/identity/didit.js');
+const { startAgeCheck, refreshAgeCheck, evaluateDecision, confirmableAgeCheck, confirmAndIssueAgeCheck } = await import('../server/identity/didit.js');
 
 insertUser.run('betreiber', 'betreiber', 'betreiber', now(), 0);
 createProject('betreiber', { name: 'Spiel', allowedOrigins: [] });
@@ -46,7 +46,10 @@ beforeEach(() => {
   };
 });
 const posts = () => calls.filter((c) => c.method === 'POST');
-const start = () => startAgeCheck(user, 'https://wallet.example/?agecheck=1');
+const start = () => startAgeCheck(user, 'https://wallet.example/');
+const returnToken = () => new URL(JSON.parse(posts().at(-1).body).callback).searchParams.get('agecheck');
+/** Wie die Route nach erfolgreicher Passkey-Prüfung. */
+const confirm = () => confirmAndIssueAgeCheck(user, confirmableAgeCheck(user, returnToken()));
 const grantMainnet = async (id) => {
   const jwt = decrypt(getVaultCredential.get(id, user).ciphertext).toString('utf8');
   const { payload } = await verifyCredentialJwt(jwt);
@@ -56,8 +59,9 @@ const grantMainnet = async (id) => {
 test('Start: schickt keine Nutzerdaten und setzt eine offene Prüfung fort', async () => {
   assert.deepEqual(await start(), { url: createResponse.url });
   const body = JSON.parse(posts()[0].body);
-  assert.deepEqual(Object.keys(body).sort(), ['callback', 'vendor_data', 'workflow_id']);
+  assert.deepEqual(Object.keys(body).sort(), ['callback', 'callback_method', 'vendor_data', 'workflow_id']);
   assert.notEqual(body.vendor_data, user);
+  assert.equal(body.callback_method, 'completer');
   assert.equal(posts()[0].headers['x-api-key'], 'sk_test_x');
   await start();
   assert.equal(posts().length, 1, 'kein zweiter kostenpflichtiger Vorgang');
@@ -82,7 +86,7 @@ test('Live bestanden: genau ein Nachweis ohne Ausweisdaten, gilt auf Mainnet', a
   await start();
   assert.equal((await refreshAgeCheck(user)).status, 'pending');
   decision = approved();
-  const results = await Promise.all([refreshAgeCheck(user), refreshAgeCheck(user)]);
+  const results = await Promise.all([confirm(), refreshAgeCheck(user)]);
   assert.deepEqual(results.map((r) => r.status), ['issued', 'issued']);
   const creds = listVaultCredentials.all(user);
   assert.equal(creds.length, 1);
@@ -99,7 +103,7 @@ test('Live bestanden: genau ein Nachweis ohne Ausweisdaten, gilt auf Mainnet', a
 test('Sandbox bestanden: nur Demo-Nachweis, auf Mainnet abgelehnt', async () => {
   await start();
   decision = approved({ environment: 'sandbox' });
-  const { credential } = await refreshAgeCheck(user);
+  const { credential } = await confirm();
   assert.equal(credential.demo, true);
   assert.equal((await grantMainnet(credential.id)).result.code, 'demo-on-mainnet');
 });
@@ -107,7 +111,7 @@ test('Sandbox bestanden: nur Demo-Nachweis, auf Mainnet abgelehnt', async () => 
 test('Alter: 17 erfüllt age18 nicht, unter 16 gibt es keinen Nachweis', async () => {
   await start();
   decision = approved({ id_verifications: ok({ date_of_birth: born(17) }) });
-  const { credential } = await refreshAgeCheck(user);
+  const { credential } = await confirm();
   assert.equal((await grantMainnet(credential.id)).result.code, 'predicate-failed');
   const check = { id: 'c', session_id: 's', workflow_id: 'wf' };
   const own = { session_id: 's', workflow_id: 'wf', vendor_data: 'c' };
@@ -143,4 +147,43 @@ test('Prüfdienst kennt die Sitzung nicht mehr → abgelaufen; Ausfall lässt si
   globalThis.fetch = working;
   decision = null;
   assert.equal((await refreshAgeCheck(user)).status, 'expired');
+});
+
+test('Weitergeleiteter Link: ohne Einmal-Code bekommt der Starter keinen Nachweis', async () => {
+  await start();
+  decision = approved();
+  assert.equal((await refreshAgeCheck(user)).status, 'unconfirmed');
+  assert.throws(() => confirmableAgeCheck(user, 'geraten'), { code: 'agecheck-unknown' });
+  assert.throws(() => confirmableAgeCheck(user, undefined), { code: 'agecheck-unknown' });
+  assert.ok(!JSON.stringify(latestAgeCheck.get(user)).includes(returnToken()), 'Code nicht im Klartext gespeichert');
+  assert.equal(listVaultCredentials.all(user).length, 0);
+
+  const old = returnToken();
+  createResponse = { ...createResponse, session_id: `s2-${user}` };
+  assert.ok((await start()).url, 'unbestätigte Prüfung wird verworfen, neue beginnt');
+  assert.throws(() => confirmableAgeCheck(user, old), { code: 'agecheck-closed' });
+});
+
+test('Weitergeleiteter Link: Rückkehr in ein anderes Konto macht die Prüfung ungültig', async () => {
+  await start();
+  decision = approved();
+  const victim = `opfer${n}`;
+  insertUser.run(victim, victim, victim, now(), 0);
+  createWalletForUser(victim);
+  await assert.rejects(refreshAgeCheck(victim, returnToken()), { code: 'agecheck-foreign', status: 403 });
+  assert.equal((await refreshAgeCheck(user)).status, 'foreign');
+  assert.throws(confirm, { code: 'agecheck-closed' });
+  assert.equal(listVaultCredentials.all(user).length + listVaultCredentials.all(victim).length, 0);
+});
+
+test('Bestätigung: erst nach Ergebnis angeboten, gilt auch für spätere manuelle Freigabe', async () => {
+  await start();
+  const refresh = () => refreshAgeCheck(user, returnToken());
+  assert.equal((await refresh()).status, 'pending');
+  decision = { status: 'In Review' };
+  assert.equal((await refresh()).status, 'confirm');
+  assert.equal((await confirm()).status, 'review');
+  decision = approved();
+  assert.equal((await refreshAgeCheck(user)).status, 'issued');
+  assert.equal(listVaultCredentials.all(user).length, 1);
 });
